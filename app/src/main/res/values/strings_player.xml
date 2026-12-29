@@ -1,11 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="player_lyrics">Liedtexte</string>
-    <string name="player_lyrics_title">Liedtexte</string>
-    <string name="player_cd_lyrics">Liedtexte anzeigen</string>
     <string name="player_cd_close">Schließen</string>
-    <string name="player_cd_close_lyrics">Liedtexte schließen</string>
     <string name="player_cd_repeat">Wiederholen</string>
-    <string name="player_lyrics_empty">Für diesen Song sind noch keine Liedtexte vorhanden.</string>
-    <string name="player_lyrics_hint">Liedtexte im Litwave-Format folgen im nächsten Schritt.</string>
+    <string name="player_cd_volume">Lautstärke</string>
+    <string name="player_cd_equalizer">Equalizer</string>
+    <string name="player_cd_more">Weitere Optionen</string>
+    <string name="player_cd_favorite">Favorit</string>
+    <string name="player_cd_add">Zur Warteschlange hinzufügen</string>
+    <string name="player_volume_title">Lautstärke</string>
+    <string name="player_equalizer_missing">Kein Equalizer auf diesem Gerät gefunden.</string>
+    <string name="player_add_title">In Warteschlange</string>
+    <string name="player_more_title">Optionen</string>
+    <string name="player_more_info">Titelinfo</string>
+    <string name="player_more_folder">Ordner anzeigen</string>
+    <string name="player_more_queue_end">Am Ende der Warteschlange</string>
+    <string name="player_more_queue_next">Als Nächstes abspielen</string>
+    <string name="player_repeat_off">Wiederholen: aus</string>
+    <string name="player_repeat_all">Wiederholen: alle</string>
+    <string name="player_repeat_one">Wiederholen: einer</string>
+    <string name="info_title">Titelinfo</string>
+    <string name="info_name">Titel</string>
+    <string name="info_artist">Interpret</string>
+    <string name="info_line">%1$s: %2$s</string>
+    <string name="info_album">Album</string>
+    <string name="info_album_artist">Album-Interpret</string>
+    <string name="info_track">Titelnummer</string>
+    <string name="info_disc">Disc</string>
+    <string name="info_year">Jahr</string>
+    <string name="info_genre">Genre</string>
+    <string name="info_format">Format</string>
+    <string name="info_duration">Dauer</string>
+    <string name="info_path">Pfad</string>
+    <string name="info_size">Größe</string>
+    <string name="info_none">–</string>
+    <string name="folder_shown">Ordner in der Bibliothek geöffnet.</string>
 </resources>

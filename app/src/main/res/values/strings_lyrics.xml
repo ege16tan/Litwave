@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lyrics_label">Liedtexte</string>
+    <string name="lyrics_title">Liedtexte</string>
+    <string name="lyrics_cd_show">Liedtexte anzeigen</string>
+    <string name="lyrics_cd_close">Liedtexte schließen</string>
+    <string name="lyrics_empty">Für diesen Song sind noch keine Liedtexte vorhanden.</string>
+    <string name="lyrics_hint">Lege eine .lrc-Datei mit demselben Namen wie die Audiodatei in denselben Ordner.</string>
+</resources>
