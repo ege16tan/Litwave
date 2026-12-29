@@ -8,11 +8,14 @@ import android.database.Cursor;
 import android.os.Build;
 import android.provider.MediaStore;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public final class MusicLibrary {
@@ -36,6 +39,13 @@ public final class MusicLibrary {
 
     public static List<Song> scan(Context context) {
         List<Song> songs = new ArrayList<>();
+        Map<String, MetadataCache.Entry> cache = MetadataCache.loadAll(context);
+        Map<String, MetadataCache.Entry> changed = new HashMap<>();
+        List<String> changedPaths = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        String unknownArtist = context.getString(R.string.unknown_artist);
+        String unknownAlbum = context.getString(R.string.unknown_album);
+
         String[] columns = {
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,
@@ -43,9 +53,11 @@ public final class MusicLibrary {
                 MediaStore.Audio.Media.ALBUM,
                 MediaStore.Audio.Media.DATA,
                 MediaStore.Audio.Media.DURATION,
-                MediaStore.Audio.Media.ALBUM_ID
+                MediaStore.Audio.Media.ALBUM_ID,
+                MediaStore.Audio.Media.DATE_ADDED
         };
         String selection = MediaStore.Audio.Media.IS_MUSIC + " != 0";
+        boolean complete = false;
 
         try (Cursor cursor = context.getContentResolver().query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -63,6 +75,7 @@ public final class MusicLibrary {
             int dataIndex = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA);
             int durationIndex = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION);
             int albumIdIndex = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID);
+            int dateAddedIndex = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED);
 
             while (cursor.moveToNext()) {
                 String path = cursor.getString(dataIndex);
@@ -70,22 +83,56 @@ public final class MusicLibrary {
                     continue;
                 }
 
-                String title = cursor.getString(titleIndex);
-                if (title == null || title.trim().isEmpty()) {
-                    title = titleFromPath(path);
-                }
+                String msTitle = cursor.getString(titleIndex);
+                String msArtist = cursor.getString(artistIndex);
+                String msAlbum = cursor.getString(albumIndex);
+                long msDuration = cursor.getLong(durationIndex);
+                long dateAdded = cursor.getLong(dateAddedIndex);
+                long mediaId = cursor.getLong(idIndex);
+                long albumId = cursor.getLong(albumIdIndex);
 
-                String artist = cursor.getString(artistIndex);
-                if (artist == null || artist.trim().isEmpty()
-                        || MediaStore.UNKNOWN_STRING.equals(artist)) {
-                    artist = "Unbekannter Interpret";
+                File file = new File(path);
+                AudioTags tags;
+                long fileSize = 0;
+                long fileModified = 0;
+                if (file.isFile() && file.canRead()) {
+                    fileSize = file.length();
+                    fileModified = file.lastModified() / 1000L;
+                    MetadataCache.Entry entry = cache.get(path);
+                    if (entry != null && entry.size == fileSize && entry.modified == fileModified) {
+                        tags = entry.tags;
+                    } else {
+                        tags = TagReader.read(file);
+                        MetadataCache.Entry fresh = new MetadataCache.Entry();
+                        fresh.size = fileSize;
+                        fresh.modified = fileModified;
+                        fresh.tags = tags;
+                        changed.put(path, fresh);
+                        changedPaths.add(path);
+                    }
+                } else {
+                    tags = new AudioTags();
+                    tags.format = TagReader.formatFromName(path);
                 }
+                seen.add(path);
 
-                String album = cursor.getString(albumIndex);
-                if (album == null || album.trim().isEmpty()
-                        || MediaStore.UNKNOWN_STRING.equals(album)) {
-                    album = "Unbekanntes Album";
-                }
+                Song song = new Song();
+                song.id = mediaId;
+                song.albumId = albumId;
+                song.path = path;
+                song.dateAdded = dateAdded;
+                song.fileSize = fileSize;
+                song.modified = fileModified;
+                song.title = firstNonEmpty(tags.title, clean(msTitle), titleFromPath(path));
+                song.artist = firstNonEmpty(tags.artist, clean(msArtist), unknownArtist);
+                song.album = firstNonEmpty(tags.album, clean(msAlbum), unknownAlbum);
+                song.albumArtist = firstNonEmpty(tags.albumArtist, song.artist);
+                song.track = Math.max(0, tags.track);
+                song.disc = Math.max(0, tags.disc);
+                song.year = Math.max(0, tags.year);
+                song.genre = tags.genre == null ? "" : tags.genre;
+                song.format = firstNonEmpty(tags.format, TagReader.formatFromName(path));
+                song.durationMs = tags.durationMs > 0 ? tags.durationMs : Math.max(0, msDuration);
 
                 String folderPath = "";
                 String folderName = "Interner Speicher";
@@ -98,20 +145,27 @@ public final class MusicLibrary {
                         folderName = segment;
                     }
                 }
-
-                long id = cursor.getLong(idIndex);
-                long durationMs = cursor.getLong(durationIndex);
-                long albumId = cursor.getLong(albumIdIndex);
-                songs.add(new Song(id, title, artist, album, folderName, folderPath, path, durationMs, albumId));
+                song.folderPath = folderPath;
+                song.folderName = folderName;
+                songs.add(song);
             }
+            complete = true;
         } catch (SecurityException e) {
             return new ArrayList<>();
         } catch (Exception e) {
-            return new ArrayList<>();
+            // keep the songs that were already read
         }
 
+        if (complete) {
+            MetadataCache.save(context, changedPaths, changed, seen);
+        }
         Collections.sort(songs, (a, b) -> String.CASE_INSENSITIVE_ORDER.compare(a.title, b.title));
         return songs;
+    }
+
+    public static String albumKey(Song song) {
+        if (song == null) return "";
+        return (song.albumArtist == null ? "" : song.albumArtist) + "\u0000" + (song.album == null ? "" : song.album);
     }
 
     public static List<String> folderPaths(List<Song> songs) {
@@ -175,6 +229,24 @@ public final class MusicLibrary {
             }
         }
         return result;
+    }
+
+    private static String clean(String value) {
+        if (value == null) return "";
+        String v = value.trim();
+        if (v.isEmpty() || MediaStore.UNKNOWN_STRING.equals(v)) return "";
+        return v;
+    }
+
+    private static String firstNonEmpty(String a, String b) {
+        if (a != null && !a.trim().isEmpty()) return a.trim();
+        return b == null ? "" : b;
+    }
+
+    private static String firstNonEmpty(String a, String b, String c) {
+        if (a != null && !a.trim().isEmpty()) return a.trim();
+        if (b != null && !b.trim().isEmpty()) return b.trim();
+        return c == null ? "" : c;
     }
 
     private static String titleFromPath(String path) {
