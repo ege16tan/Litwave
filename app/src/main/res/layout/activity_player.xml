@@ -88,7 +88,7 @@
                 android:id="@+id/artwork_container"
                 android:layout_width="match_parent"
                 android:layout_height="300dp"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:background="@drawable/bg_player_art"
                 android:clipToOutline="true">
 
@@ -112,7 +112,7 @@
                 android:id="@+id/player_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="18dp"
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:gravity="center"
@@ -140,7 +140,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="12dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -179,7 +179,7 @@
                 android:id="@+id/player_seekbar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="10dp"
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp"
                 android:progressBackgroundTint="#55FFFFFF"
@@ -220,8 +220,8 @@
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingTop="8dp"
-                android:paddingBottom="12dp">
+                android:paddingTop="10dp"
+                android:paddingBottom="14dp">
 
                 <ImageView
                     android:id="@+id/btn_player_shuffle"
@@ -250,11 +250,11 @@
                 <ImageView
                     android:id="@+id/btn_player_play"
                     android:layout_width="0dp"
-                    android:layout_height="56dp"
+                    android:layout_height="66dp"
                     android:layout_weight="1"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:background="@drawable/player_bg_play"
                     android:contentDescription="@string/cd_play"
-                    android:padding="10dp"
+                    android:padding="18dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_play"
                     android:tint="@color/text_primary" />
