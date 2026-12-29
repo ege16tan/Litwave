@@ -1,126 +1,137 @@
 package io.github.ege16tan.litwave;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.Settings;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ListView;
+import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements PlayerController.Listener {
 
-    private static final int PERMISSION_REQUEST = 100;
-    private static final int TAB_TITLES = 0;
-    private static final int TAB_ALBUMS = 1;
-    private static final int TAB_FOLDERS = 2;
+    private static final int SORT_TITLE = 0;
+    private static final int SORT_ARTIST = 1;
+    private static final int SORT_ALBUM = 2;
+    private static final int SORT_DURATION = 3;
+    private static final int SORT_FILENAME = 4;
 
-    private static final int[] ART_BACKGROUNDS = {
-            R.drawable.bg_art_sunset,
-            R.drawable.bg_art_ocean,
-            R.drawable.bg_art_amber,
-            R.drawable.bg_art_violet,
-            R.drawable.bg_art_rose,
-            R.drawable.bg_art_forest
-    };
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final List<Song> allSongs = new ArrayList<>();
+    private final List<Song> visibleSongs = new ArrayList<>();
+    private final List<Song> queue = new ArrayList<>();
+    private PlayerController controller;
+    private SongAdapter adapter;
+    private QueueAdapter queueAdapter;
 
-    private static final class Row {
-        final String title;
-        final String subtitle;
-        final int artRes;
-        final Song song;
-        final String folderPath;
-        final List<Song> playlist;
-        final int playlistIndex;
-
-        Row(String title, String subtitle, int artRes, Song song, String folderPath,
-            List<Song> playlist, int playlistIndex) {
-            this.title = title;
-            this.subtitle = subtitle;
-            this.artRes = artRes;
-            this.song = song;
-            this.folderPath = folderPath;
-            this.playlist = playlist;
-            this.playlistIndex = playlistIndex;
-        }
-    }
-
-    private TextView[] tabs;
-    private TextView breadcrumb;
-    private LinearLayout listContainer;
-    private ScrollView scrollList;
-    private LinearLayout emptyState;
+    private EditText searchInput;
+    private View emptyView;
+    private ProgressBar progress;
+    private TextView emptyTitle;
     private TextView emptyText;
-    private TextView emptyAction;
+    private LinearLayout breadcrumb;
+    private TextView sortButton;
+    private TextView favoritesFilter;
+    private TextView shufflePlay;
+    private ImageView favoritesTab;
+    private ImageView queueTab;
+    private ImageView settingsTab;
+    private ListView list;
+    private ListView queueList;
+    private View miniPlayer;
+    private ImageView miniArt;
     private TextView miniTitle;
     private TextView miniArtist;
-    private ImageView miniArt;
-    private ImageView playButton;
+    private ImageView miniPlay;
+    private SeekBar miniSeek;
 
-    private PlayerController player;
-    private PlayerController.Listener playerListener;
+    private String query = "";
+    private int sortMode = SORT_TITLE;
+    private boolean favoritesOnly = false;
+    private boolean queueTabActive = false;
+    private boolean scanning = false;
+    private Song miniSong;
+    private boolean miniSeeking = false;
+    private int pendingOpenPlayer = -1;
+    private AlertDialog folderDialog;
+    private Set<String> folderDraft = new HashSet<>();
 
-    private final List<Song> allSongs = new ArrayList<>();
-    private List<Song> songs = new ArrayList<>();
-    private List<Row> albumRows = new ArrayList<>();
-    private List<Row> folderRows = new ArrayList<>();
-
-    private int currentTab = TAB_TITLES;
-    private boolean libraryLoaded = false;
-    private boolean permissionDeniedPermanently = false;
+    private final Runnable miniTicker = new Runnable() {
+        @Override
+        public void run() {
+            updateMiniProgress();
+            handler.postDelayed(this, 500);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setupEdgeToEdge();
+        controller = PlayerController.get();
+        controller.init(this);
+        sortMode = Prefs.get(this).getInt(Prefs.KEY_SORT, SORT_TITLE);
+        if (sortMode < SORT_TITLE || sortMode > SORT_FILENAME) sortMode = SORT_TITLE;
         setContentView(R.layout.activity_main);
 
-        tabs = new TextView[]{
-                findViewById(R.id.tab_titles),
-                findViewById(R.id.tab_albums),
-                findViewById(R.id.tab_folders)
-        };
-        breadcrumb = findViewById(R.id.breadcrumb_current);
-        listContainer = findViewById(R.id.list_container);
-        scrollList = findViewById(R.id.scroll_list);
-        emptyState = findViewById(R.id.empty_state);
+        searchInput = findViewById(R.id.search_input);
+        emptyView = findViewById(R.id.empty_view);
+        progress = findViewById(R.id.progress);
+        emptyTitle = findViewById(R.id.empty_title);
         emptyText = findViewById(R.id.empty_text);
-        emptyAction = findViewById(R.id.empty_action);
+        breadcrumb = findViewById(R.id.breadcrumb);
+        sortButton = findViewById(R.id.btn_sort);
+        favoritesFilter = findViewById(R.id.btn_favorites_filter);
+        shufflePlay = findViewById(R.id.btn_shuffle_play);
+        favoritesTab = findViewById(R.id.tab_favorites);
+        queueTab = findViewById(R.id.tab_queue);
+        settingsTab = findViewById(R.id.tab_settings);
+        list = findViewById(R.id.song_list);
+        queueList = findViewById(R.id.queue_list);
+        miniPlayer = findViewById(R.id.mini_player);
+        miniArt = findViewById(R.id.mini_art);
         miniTitle = findViewById(R.id.mini_title);
         miniArtist = findViewById(R.id.mini_artist);
-        miniArt = findViewById(R.id.mini_art);
-        playButton = findViewById(R.id.btn_play);
+        miniPlay = findViewById(R.id.mini_play);
+        miniSeek = findViewById(R.id.mini_seek);
 
-        player = PlayerController.get();
-        playerListener = this::updateMiniPlayer;
-
-        for (int i = 0; i < tabs.length; i++) {
-            final int index = i;
-            tabs[i].setOnClickListener(v -> selectTab(index));
-        }
-
-        View root = findViewById(R.id.root);
+        View root = findViewById(R.id.main_root);
+        final int baseLeft = root.getPaddingLeft();
+        final int baseTop = root.getPaddingTop();
+        final int baseRight = root.getPaddingRight();
+        final int baseBottom = root.getPaddingBottom();
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top;
             int bottom;
@@ -132,57 +143,174 @@ public class MainActivity extends Activity {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            v.setPadding(0, top, 0, bottom);
+            v.setPadding(baseLeft, baseTop + top, baseRight, baseBottom + bottom);
             return insets;
         });
 
-        findViewById(R.id.btn_menu).setOnClickListener(v -> showFolderPicker());
-        findViewById(R.id.mini_player).setOnClickListener(v -> {
-            if (player.getCurrentSong() != null) {
-                startActivity(new Intent(this, PlayerActivity.class));
-            }
-        });
-        playButton.setOnClickListener(v -> {
-            if (player.getCurrentSong() == null) {
-                if (!songs.isEmpty()) {
-                    player.setPlaylist(songs, 0);
-                }
-            } else {
-                player.playPause();
-            }
-        });
-        findViewById(R.id.btn_prev).setOnClickListener(v -> player.previous());
-        findViewById(R.id.btn_next).setOnClickListener(v -> player.next());
+        adapter = new SongAdapter();
+        queueAdapter = new QueueAdapter();
+        list.setAdapter(adapter);
+        queueList.setAdapter(queueAdapter);
 
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= visibleSongs.size()) return;
+            controller.setPlaylist(visibleSongs, position);
+            openPlayer(true);
+        });
+        list.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= visibleSongs.size()) return true;
+            showSongActions(visibleSongs.get(position));
+            return true;
+        });
+
+        queueList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= queue.size()) return;
+            controller.playAt(position);
+            openPlayer(true);
+        });
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                query = s == null ? "" : s.toString().trim();
+                applyFilter();
+            }
+        });
+
+        sortButton.setOnClickListener(v -> showSortMenu());
+        favoritesFilter.setOnClickListener(v -> {
+            favoritesOnly = !favoritesOnly;
+            applyFilter();
+        });
+        shufflePlay.setOnClickListener(v -> playShuffled());
+
+        favoritesTab.setOnClickListener(v -> {
+            favoritesOnly = !favoritesOnly;
+            if (favoritesOnly) showQueue(false);
+            applyFilter();
+        });
+        queueTab.setOnClickListener(v -> showQueue(!queueTabActive));
+        settingsTab.setOnClickListener(v -> showSettingsMenu());
+
+        miniPlayer.setOnClickListener(v -> openPlayer(false));
+        miniPlay.setOnClickListener(v -> controller.playPause());
+        miniArt.setOnClickListener(v -> openPlayer(false));
+        miniSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int prog, boolean fromUser) {
+                if (fromUser) {
+                    miniTitle.setText(formatTime(prog));
+                    miniArtist.setText(formatTime(sb.getMax()));
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+                miniSeeking = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+                miniSeeking = false;
+                controller.seekTo(sb.getProgress());
+                updateMiniProgress();
+            }
+        });
+
+        setTabHighlight();
+        updateFilterButtons();
         if (MusicLibrary.hasPermission(this)) {
-            loadLibrary();
+            scanLibrary();
         } else {
-            selectTab(TAB_TITLES);
-            updateMiniPlayer();
-            requestPermission();
+            requestPermissions(new String[]{MusicLibrary.requiredPermission()}, 1);
         }
     }
 
     @Override
     protected void onStart() {
         super.onStart();
-        player.addListener(playerListener);
-        updateMiniPlayer();
+        controller.addListener(this);
+        handler.removeCallbacks(miniTicker);
+        handler.post(miniTicker);
+        syncMiniPlayer();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-        player.removeListener(playerListener);
+        controller.removeListener(this);
+        handler.removeCallbacks(miniTicker);
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
-        if (MusicLibrary.hasPermission(this) && !libraryLoaded) {
-            permissionDeniedPermanently = false;
-            loadLibrary();
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (MusicLibrary.hasPermission(this)) {
+            scanLibrary();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(miniTicker);
+        if (folderDialog != null && folderDialog.isShowing()) {
+            folderDialog.dismiss();
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            scanLibrary();
+        } else {
+            scanning = false;
+            progress.setVisibility(View.GONE);
+            emptyTitle.setText(R.string.permission_required);
+            emptyText.setText(R.string.permission_required_text);
+            emptyView.setVisibility(View.VISIBLE);
+        }
+    }
+
+    @Override
+    public void onPlayerStateChanged() {
+        syncMiniPlayer();
+        if (queueTabActive) {
+            refreshQueue();
+        }
+        if (pendingOpenPlayer >= 0 && controller.getCurrentSong() != null) {
+            int mode = pendingOpenPlayer;
+            pendingOpenPlayer = -1;
+            openPlayer(mode == 1);
+        }
+    }
+
+    @Override
+    public void onPlayerError(Song song) {
+        if (song != null) {
+            Toast.makeText(this, getString(R.string.error_cannot_play, song.title), Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, R.string.error_nothing_playable, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (queueTabActive) {
+            showQueue(false);
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void setupEdgeToEdge() {
@@ -198,304 +326,499 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(Color.BLACK);
     }
 
-    private void requestPermission() {
-        requestPermissions(new String[]{MusicLibrary.requiredPermission()}, PERMISSION_REQUEST);
+    // -------------------------------------------------------------- scanning
+
+    private void scanLibrary() {
+        if (scanning) return;
+        scanning = true;
+        progress.setVisibility(View.VISIBLE);
+        emptyView.setVisibility(View.GONE);
+        executor.execute(() -> {
+            final List<Song> scanned = MusicLibrary.scan(getApplicationContext());
+            final List<Song> filtered = MusicLibrary.filterBySelection(getApplicationContext(), scanned);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                scanning = false;
+                progress.setVisibility(View.GONE);
+                allSongs.clear();
+                allSongs.addAll(filtered);
+                applyFilter();
+            });
+        });
     }
 
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != PERMISSION_REQUEST) return;
-        boolean granted = grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        if (granted) {
-            permissionDeniedPermanently = false;
-            loadLibrary();
+    // ---------------------------------------------------------- filter / sort
+
+    private void applyFilter() {
+        visibleSongs.clear();
+        String q = query.toLowerCase(Locale.ROOT);
+        for (Song song : allSongs) {
+            if (favoritesOnly && !Favorites.isFavorite(this, song)) continue;
+            if (!q.isEmpty() && !matches(song, q)) continue;
+            visibleSongs.add(song);
+        }
+        sortSongs(visibleSongs);
+        adapter.notifyDataSetChanged();
+        updateEmptyState();
+        updateFilterButtons();
+        if (queueTabActive) {
+            setQueueVisible(false);
+        }
+    }
+
+    private boolean matches(Song song, String q) {
+        if (contains(song.title, q) || contains(song.artist, q) || contains(song.album, q)
+                || contains(song.folderName, q)) {
+            return true;
+        }
+        String path = song.path == null ? "" : song.path;
+        int slash = path.lastIndexOf('/');
+        String fileName = slash >= 0 ? path.substring(slash + 1) : path;
+        return contains(fileName, q);
+    }
+
+    private static boolean contains(String value, String q) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(q);
+    }
+
+    private void sortSongs(List<Song> songs) {
+        final Collator collator = Collator.getInstance(Locale.getDefault());
+        collator.setStrength(Collator.PRIMARY);
+        Collections.sort(songs, (a, b) -> {
+            int cmp;
+            switch (sortMode) {
+                case SORT_ARTIST:
+                    cmp = collator.compare(nullToEmpty(a.artist), nullToEmpty(b.artist));
+                    if (cmp == 0) cmp = collator.compare(nullToEmpty(a.album), nullToEmpty(b.album));
+                    if (cmp == 0) cmp = Integer.compare(a.track, b.track);
+                    if (cmp == 0) cmp = collator.compare(nullToEmpty(a.title), nullToEmpty(b.title));
+                    break;
+                case SORT_ALBUM:
+                    cmp = collator.compare(nullToEmpty(a.album), nullToEmpty(b.album));
+                    if (cmp == 0) cmp = collator.compare(nullToEmpty(a.albumArtist), nullToEmpty(b.albumArtist));
+                    if (cmp == 0) cmp = compareTracks(a, b);
+                    if (cmp == 0) cmp = collator.compare(nullToEmpty(a.title), nullToEmpty(b.title));
+                    break;
+                case SORT_DURATION:
+                    cmp = Long.compare(a.durationMs, b.durationMs);
+                    if (cmp == 0) cmp = collator.compare(nullToEmpty(a.title), nullToEmpty(b.title));
+                    break;
+                case SORT_FILENAME:
+                    cmp = collator.compare(fileName(a.path), fileName(b.path));
+                    break;
+                default:
+                    cmp = collator.compare(nullToEmpty(a.title), nullToEmpty(b.title));
+                    if (cmp == 0) cmp = collator.compare(nullToEmpty(a.artist), nullToEmpty(b.artist));
+                    break;
+            }
+            return cmp;
+        });
+    }
+
+    private static int compareTracks(Song a, Song b) {
+        int disc = Integer.compare(a.disc, b.disc);
+        if (disc != 0) return disc;
+        if (a.track > 0 && b.track > 0) return Integer.compare(a.track, b.track);
+        if (a.track > 0) return -1;
+        if (b.track > 0) return 1;
+        return 0;
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static String fileName(String path) {
+        if (path == null) return "";
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    private void playShuffled() {
+        if (visibleSongs.isEmpty()) return;
+        List<Song> copy = new ArrayList<>(visibleSongs);
+        Collections.shuffle(copy);
+        if (!controller.isShuffle()) {
+            controller.setShuffle(true);
+        }
+        controller.setPlaylist(copy, 0);
+        openPlayer(true);
+    }
+
+    private void updateEmptyState() {
+        if (scanning) {
+            emptyView.setVisibility(View.GONE);
+            return;
+        }
+        if (allSongs.isEmpty()) {
+            emptyTitle.setText(R.string.library_empty);
+            emptyText.setText(R.string.library_empty_text);
+            emptyView.setVisibility(View.VISIBLE);
+        } else if (visibleSongs.isEmpty()) {
+            emptyTitle.setText(R.string.no_results);
+            emptyText.setText(R.string.no_results_text);
+            emptyView.setVisibility(View.VISIBLE);
         } else {
-            permissionDeniedPermanently =
-                    !shouldShowRequestPermissionRationale(MusicLibrary.requiredPermission());
-            if (MusicLibrary.hasPermission(this)) {
-                loadLibrary();
-            } else {
-                showCurrentList();
-            }
+            emptyView.setVisibility(View.GONE);
         }
     }
 
-    private void loadLibrary() {
-        allSongs.clear();
-        allSongs.addAll(MusicLibrary.scan(this));
-        libraryLoaded = true;
-        rebuildLists();
+    private void updateFilterButtons() {
+        ColorStateList activeBg = ColorStateList.valueOf(0xFF3A2620);
+        ColorStateList normalBg = ColorStateList.valueOf(0xFF1E1614);
+        favoritesFilter.setBackgroundTintList(favoritesOnly ? activeBg : normalBg);
+        favoritesFilter.setTextColor(favoritesOnly ? 0xFFF0D5B8 : 0xCCFFFFFF);
+        sortButton.setText(getString(R.string.sort_label, sortName()));
+        favoritesFilter.setText(favoritesOnly ? R.string.filter_favorites_on : R.string.filter_favorites);
+        shufflePlay.setEnabled(!visibleSongs.isEmpty());
+        shufflePlay.setAlpha(visibleSongs.isEmpty() ? 0.4f : 1f);
     }
 
-    private void rebuildLists() {
-        songs = MusicLibrary.filterBySelection(this, allSongs);
-        albumRows = buildAlbumRows();
-        folderRows = buildFolderRows();
-        selectTab(currentTab);
+    private String sortName() {
+        switch (sortMode) {
+            case SORT_ARTIST:
+                return getString(R.string.sort_artist);
+            case SORT_ALBUM:
+                return getString(R.string.sort_album);
+            case SORT_DURATION:
+                return getString(R.string.sort_duration);
+            case SORT_FILENAME:
+                return getString(R.string.sort_filename);
+            default:
+                return getString(R.string.sort_title);
+        }
     }
 
-    private List<Row> buildTitleRows() {
-        List<Row> rows = new ArrayList<>();
-        for (int i = 0; i < songs.size(); i++) {
-            Song s = songs.get(i);
-            String subtitle = s.artist + " · " + formatDuration(s.durationMs);
-            rows.add(new Row(s.title, subtitle, artFor(s.album + s.title), s, null, songs, i));
-        }
-        return rows;
+    private void showSortMenu() {
+        final String[] items = {
+                getString(R.string.sort_title),
+                getString(R.string.sort_artist),
+                getString(R.string.sort_album),
+                getString(R.string.sort_duration),
+                getString(R.string.sort_filename)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.sort_title_dialog)
+                .setSingleChoiceItems(items, sortMode, (dialog, which) -> {
+                    sortMode = which;
+                    Prefs.get(this).edit().putInt(Prefs.KEY_SORT, sortMode).apply();
+                    dialog.dismiss();
+                    applyFilter();
+                })
+                .show();
     }
 
-    private List<Row> buildAlbumRows() {
-        Map<String, List<Song>> byAlbum = new LinkedHashMap<>();
-        for (Song s : songs) {
-            List<Song> list = byAlbum.get(s.album);
-            if (list == null) {
-                list = new ArrayList<>();
-                byAlbum.put(s.album, list);
-            }
-            list.add(s);
-        }
-        List<String> names = new ArrayList<>(byAlbum.keySet());
-        Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
-        List<Row> rows = new ArrayList<>();
-        for (String name : names) {
-            List<Song> list = byAlbum.get(name);
-            rows.add(new Row(name, getString(R.string.count_titles, list.size()),
-                    artFor(name), null, null, list, 0));
-        }
-        return rows;
+    // ------------------------------------------------------- tabs / settings
+
+    private void setTabHighlight() {
+        favoritesTab.setImageTintList(ColorStateList.valueOf(favoritesOnly ? 0xFFF0D5B8 : 0xB3FFFFFF));
+        queueTab.setImageTintList(ColorStateList.valueOf(queueTabActive ? 0xFFF0D5B8 : 0xB3FFFFFF));
     }
 
-    private List<Row> buildFolderRows() {
-        Map<String, List<Song>> byFolder = new LinkedHashMap<>();
-        for (Song s : songs) {
-            List<Song> list = byFolder.get(s.folderPath);
-            if (list == null) {
-                list = new ArrayList<>();
-                byFolder.put(s.folderPath, list);
-            }
-            list.add(s);
-        }
-        List<String> paths = new ArrayList<>(byFolder.keySet());
-        Collections.sort(paths, (a, b) -> MusicLibrary.folderLabel(a)
-                .compareToIgnoreCase(MusicLibrary.folderLabel(b)));
-        List<Row> rows = new ArrayList<>();
-        for (String path : paths) {
-            List<Song> list = byFolder.get(path);
-            rows.add(new Row(MusicLibrary.folderLabel(path),
-                    getString(R.string.count_titles, list.size()),
-                    R.drawable.bg_tile_gray, null, path, null, 0));
-        }
-        return rows;
+    private void showQueue(boolean show) {
+        queueTabActive = show;
+        setQueueVisible(show);
+        setTabHighlight();
     }
 
-    private void selectTab(int tab) {
-        currentTab = tab;
-        for (int i = 0; i < tabs.length; i++) {
-            TextView t = tabs[i];
-            if (i == tab) {
-                t.setTextSize(26f);
-                t.setTextColor(getColor(R.color.accent));
-                t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            } else {
-                t.setTextSize(16f);
-                t.setTextColor(getColor(R.color.text_tab_inactive));
-                t.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-            }
-        }
-        if (breadcrumb != null) {
-            if (tab == TAB_ALBUMS) {
-                breadcrumb.setText(R.string.tab_albums);
-            } else if (tab == TAB_FOLDERS) {
-                breadcrumb.setText(R.string.tab_folders);
-            } else {
-                breadcrumb.setText(R.string.breadcrumb_current);
-            }
-        }
-        showCurrentList();
-    }
-
-    private void showCurrentList() {
-        if (!MusicLibrary.hasPermission(this)) {
-            if (permissionDeniedPermanently) {
-                showEmpty(getString(R.string.empty_permission_denied),
-                        getString(R.string.action_settings), v -> openAppSettings());
-            } else {
-                showEmpty(getString(R.string.empty_permission),
-                        getString(R.string.action_grant), v -> requestPermission());
-            }
-            return;
-        }
-
-        List<Row> rows;
-        if (currentTab == TAB_ALBUMS) {
-            rows = albumRows;
-        } else if (currentTab == TAB_FOLDERS) {
-            rows = folderRows;
+    private void setQueueVisible(boolean show) {
+        if (show) {
+            refreshQueue();
+            queueList.setVisibility(View.VISIBLE);
+            list.setVisibility(View.GONE);
+            emptyView.setVisibility(View.GONE);
+            sortButton.setVisibility(View.GONE);
+            favoritesFilter.setVisibility(View.GONE);
+            shufflePlay.setVisibility(View.GONE);
+            breadcrumb.setVisibility(View.GONE);
         } else {
-            rows = buildTitleRows();
-        }
-
-        if (rows.isEmpty()) {
-            if (allSongs.isEmpty()) {
-                showEmpty(getString(R.string.empty_no_music),
-                        getString(R.string.action_rescan), v -> loadLibrary());
-            } else {
-                Set<String> selected = MusicLibrary.getSelectedFolders(this);
-                if (selected != null) {
-                    String message;
-                    if (currentTab == TAB_ALBUMS) {
-                        message = getString(R.string.empty_no_albums);
-                    } else if (currentTab == TAB_FOLDERS) {
-                        message = getString(R.string.empty_no_folders);
-                    } else {
-                        message = getString(R.string.empty_no_titles);
-                    }
-                    showEmpty(message, getString(R.string.action_select_all_folders), v -> {
-                        MusicLibrary.setSelectedFolders(this, null);
-                        rebuildLists();
-                    });
-                } else {
-                    showEmpty(getString(R.string.empty_no_titles),
-                            getString(R.string.action_select_folders), v -> showFolderPicker());
-                }
-            }
-            return;
-        }
-
-        scrollList.setVisibility(View.VISIBLE);
-        emptyState.setVisibility(View.GONE);
-        listContainer.removeAllViews();
-        LayoutInflater inflater = LayoutInflater.from(this);
-        for (Row item : rows) {
-            View row = inflater.inflate(R.layout.item_row, listContainer, false);
-            ImageView art = row.findViewById(R.id.row_art);
-            TextView title = row.findViewById(R.id.row_title);
-            TextView subtitle = row.findViewById(R.id.row_subtitle);
-            art.setBackgroundResource(item.artRes);
-            title.setText(item.title);
-            subtitle.setText(item.subtitle);
-            row.setOnClickListener(v -> onRowClick(item));
-            listContainer.addView(row);
+            queueTabActive = false;
+            setTabHighlight();
+            queueList.setVisibility(View.GONE);
+            list.setVisibility(View.VISIBLE);
+            sortButton.setVisibility(View.VISIBLE);
+            favoritesFilter.setVisibility(View.VISIBLE);
+            shufflePlay.setVisibility(View.VISIBLE);
+            breadcrumb.setVisibility(View.VISIBLE);
+            updateEmptyState();
         }
     }
 
-    private void showEmpty(String message, String actionText, View.OnClickListener action) {
-        scrollList.setVisibility(View.GONE);
-        emptyState.setVisibility(View.VISIBLE);
-        emptyText.setText(message);
-        if (actionText == null || action == null) {
-            emptyAction.setVisibility(View.GONE);
-        } else {
-            emptyAction.setVisibility(View.VISIBLE);
-            emptyAction.setText(actionText);
-            emptyAction.setOnClickListener(action);
-        }
+    private void refreshQueue() {
+        queue.clear();
+        queue.addAll(controller.getPlaylist());
+        queueAdapter.notifyDataSetChanged();
     }
 
-    private void onRowClick(Row row) {
-        if (row.folderPath != null) {
-            MusicLibrary.setSelectedFolders(this, Collections.singleton(row.folderPath));
-            rebuildLists();
-            selectTab(TAB_TITLES);
-            return;
-        }
-        if (row.playlist != null && !row.playlist.isEmpty()) {
-            player.setPlaylist(row.playlist, row.playlistIndex);
-            startActivity(new Intent(this, PlayerActivity.class));
-        }
+    private void showSettingsMenu() {
+        final String[] items = {
+                getString(R.string.menu_folders),
+                getString(R.string.menu_rescan),
+                getString(R.string.menu_about)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.settings_title)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) showFolderDialog();
+                    else if (which == 1) scanLibrary();
+                    else showAbout();
+                })
+                .show();
     }
 
-    private void showFolderPicker() {
-        if (!MusicLibrary.hasPermission(this)) {
-            requestPermission();
-            return;
-        }
-        List<String> paths = MusicLibrary.folderPaths(allSongs);
-        if (paths.isEmpty()) {
-            Toast.makeText(this, R.string.no_folders, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        Set<String> stored = MusicLibrary.getSelectedFolders(this);
-        final boolean[] checked = new boolean[paths.size()];
-        String[] labels = new String[paths.size()];
+    private void showFolderDialog() {
+        final List<String> paths = MusicLibrary.folderPaths(allSongs);
+        if (paths.isEmpty()) return;
+        final String[] labels = new String[paths.size()];
         for (int i = 0; i < paths.size(); i++) {
-            checked[i] = stored == null || stored.contains(paths.get(i));
-            labels[i] = friendlyPath(paths.get(i));
+            labels[i] = MusicLibrary.folderLabel(paths.get(i));
         }
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.scan_folders_title)
-                .setMultiChoiceItems(labels, checked, (d, which, isChecked) -> checked[which] = isChecked)
-                .setPositiveButton(R.string.ok, (d, which) -> {
-                    boolean all = true;
-                    Set<String> selected = new HashSet<>();
-                    for (int i = 0; i < paths.size(); i++) {
-                        if (checked[i]) {
-                            selected.add(paths.get(i));
-                        } else {
-                            all = false;
-                        }
-                    }
-                    MusicLibrary.setSelectedFolders(this, all ? null : selected);
-                    rebuildLists();
+        Set<String> selected = MusicLibrary.getSelectedFolders(this);
+        folderDraft = selected == null ? new HashSet<>(paths) : new HashSet<>(selected);
+        final boolean[] checked = new boolean[paths.size()];
+        for (int i = 0; i < paths.size(); i++) {
+            checked[i] = folderDraft.contains(paths.get(i));
+        }
+        folderDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_folders)
+                .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> {
+                    if (isChecked) folderDraft.add(paths.get(which));
+                    else folderDraft.remove(paths.get(which));
+                })
+                .setPositiveButton(R.string.ok, (dialog, which) -> {
+                    MusicLibrary.setSelectedFolders(this, folderDraft);
+                    List<Song> filtered = MusicLibrary.filterBySelection(this, allSongs);
+                    allSongs.clear();
+                    allSongs.addAll(filtered);
+                    applyFilter();
+                })
+                .setNeutralButton(R.string.folders_show_all, (dialog, which) -> {
+                    MusicLibrary.setSelectedFolders(this, null);
+                    scanLibrary();
                 })
                 .setNegativeButton(R.string.cancel, null)
-                .setNeutralButton(R.string.select_all, null)
-                .create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
-                .setOnClickListener(v -> {
-                    for (int i = 0; i < checked.length; i++) {
-                        checked[i] = true;
-                        dialog.getListView().setItemChecked(i, true);
-                    }
-                }));
-        dialog.show();
+                .show();
     }
 
-    private String friendlyPath(String path) {
-        String internal = "/storage/emulated/0/";
-        if (path.startsWith(internal)) {
-            return getString(R.string.breadcrumb_storage) + "/" + path.substring(internal.length());
+    private void showAbout() {
+        String version = "0.9.0";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
         }
-        return path;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_about)
+                .setMessage(getString(R.string.about_text, version))
+                .setPositiveButton(R.string.ok, null)
+                .show();
     }
 
-    private void openAppSettings() {
-        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", getPackageName(), null));
+    // ------------------------------------------------------------- mini player
+
+    private void openPlayer(boolean autoplay) {
+        if (controller.getCurrentSong() == null) return;
+        Intent intent = new Intent(this, PlayerActivity.class);
         startActivity(intent);
     }
 
-    private void updateMiniPlayer() {
-        Song song = player == null ? null : player.getCurrentSong();
+    private void syncMiniPlayer() {
+        Song song = controller.getCurrentSong();
         if (song == null) {
-            miniTitle.setText(R.string.mini_idle_title);
-            miniArtist.setText(R.string.mini_idle_artist);
-            miniArt.setBackgroundResource(R.drawable.bg_art_sunset);
-        } else {
+            miniPlayer.setVisibility(View.GONE);
+            miniSong = null;
+            return;
+        }
+        miniPlayer.setVisibility(View.VISIBLE);
+        if (song != miniSong) {
+            miniSong = song;
             miniTitle.setText(song.title);
             miniArtist.setText(song.artist);
-            miniArt.setBackgroundResource(artFor(song.album + song.title));
+            int fallback = new int[]{
+                    R.drawable.bg_art_sunset, R.drawable.bg_art_ocean, R.drawable.bg_art_amber,
+                    R.drawable.bg_art_violet, R.drawable.bg_art_rose, R.drawable.bg_art_forest
+            }[(Math.abs(((song.album == null ? "" : song.album) + song.title).hashCode())) % 6];
+            ArtworkLoader.bind(this, song, miniArt, ArtworkLoader.thumbPx(this), fallback, 0);
+            miniArt.setClipToOutline(true);
         }
-        updatePlayButton();
+        miniPlay.setImageResource(controller.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play);
+        updateMiniProgress();
     }
 
-    private void updatePlayButton() {
-        boolean playing = player != null && player.isPlaying();
-        playButton.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
-        playButton.setContentDescription(getString(playing ? R.string.cd_pause : R.string.cd_play));
+    private void updateMiniProgress() {
+        if (miniSong == null || miniSeeking) return;
+        int duration = controller.getDurationMs();
+        if (duration <= 0 && miniSong != null) {
+            duration = (int) Math.min(Integer.MAX_VALUE, Math.max(0, miniSong.durationMs));
+        }
+        lateinitMax(duration);
+        int position = controller.getPositionMs();
+        miniSeek.setProgress(Math.max(0, Math.min(position, Math.max(1, duration))));
     }
 
-    private int artFor(String key) {
-        if (key == null) return ART_BACKGROUNDS[0];
-        int index = (key.hashCode() & 0x7fffffff) % ART_BACKGROUNDS.length;
-        return ART_BACKGROUNDS[index];
+    private void lateinitMax(int duration) {
+        int max = Math.max(1, duration);
+        if (miniSeek.getMax() != max) {
+            miniSeek.setMax(max);
+        }
     }
 
-    private String formatDuration(long durationMs) {
-        long totalSec = Math.max(0L, durationMs / 1000L);
-        return String.format(Locale.US, "%d:%02d", totalSec / 60L, totalSec % 60L);
+    private void showSongActions(final Song song) {
+        final boolean fav = Favorites.isFavorite(this, song);
+        final String[] items = {
+                getString(fav ? R.string.remove_favorite : R.string.add_favorite),
+                getString(R.string.play_next),
+                getString(R.string.add_to_queue),
+                getString(R.string.song_info)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(song.title)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        Favorites.toggle(this, song);
+                        applyFilter();
+                    } else if (which == 1) {
+                        controller.addToQueue(song, true);
+                        Toast.makeText(this, R.string.queue_added_next, Toast.LENGTH_SHORT).show();
+                    } else if (which == 2) {
+                        controller.addToQueue(song, false);
+                        Toast.makeText(this, R.string.queue_added, Toast.LENGTH_SHORT).show();
+                    } else {
+                        showSongInfo(song);
+                    }
+                })
+                .show();
+    }
+
+    private void showSongInfo(Song song) {
+        StringBuilder sb = new StringBuilder();
+        appendInfo(sb, R.string.info_artist, song.artist);
+        appendInfo(sb, R.string.info_album, song.album);
+        if (song.year > 0) appendInfo(sb, R.string.info_year, String.valueOf(song.year));
+        if (song.genre != null && !song.genre.isEmpty()) appendInfo(sb, R.string.info_genre, song.genre);
+        appendInfo(sb, R.string.info_duration, formatTime((int) Math.min(Integer.MAX_VALUE, song.durationMs)));
+        appendInfo(sb, R.string.info_path, song.path);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.info_title)
+                .setMessage(sb.toString().trim())
+                .setPositiveButton(R.string.ok, null)
+                .show();
+    }
+
+    private void appendInfo(StringBuilder sb, int labelRes, String value) {
+        String v = value == null ? "" : value.trim();
+        if (v.isEmpty()) v = getString(R.string.info_none);
+        sb.append(getString(R.string.info_line, getString(labelRes), v)).append('\n');
+    }
+
+    private static String formatTime(int ms) {
+        if (ms < 0) ms = 0;
+        int s = ms / 1000;
+        return String.format(Locale.US, "%d:%02d", s / 60, s % 60);
+    }
+
+    // ---------------------------------------------------------------- adapters
+
+    private final class SongAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return visibleSongs.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return visibleSongs.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View row = convertView;
+            if (row == null) {
+                row = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_row, parent, false);
+            }
+            Song song = visibleSongs.get(position);
+            TextView title = row.findViewById(R.id.row_title);
+            TextView subtitle = row.findViewById(R.id.row_subtitle);
+            TextView folder = row.findViewById(R.id.row_folder);
+            ImageView art = row.findViewById(R.id.row_art);
+            ImageView star = row.findViewById(R.id.row_favorite);
+            View indicator = row.findViewById(R.id.row_playing);
+
+            title.setText(song.title);
+            subtitle.setText(getString(R.string.row_subtitle, song.artist, formatTime((int) Math.min(Integer.MAX_VALUE, song.durationMs))));
+            if (song.folderName != null && !song.folderName.isEmpty()
+                    && song.folderName.equals(MusicLibrary.folderLabel(song.folderPath))) {
+                folder.setText(song.folderName);
+                folder.setVisibility(View.VISIBLE);
+            } else {
+                folder.setVisibility(View.GONE);
+            }
+            star.setVisibility(Favorites.isFavorite(MainActivity.this, song) ? View.VISIBLE : View.GONE);
+            Song current = controller.getCurrentSong();
+            boolean isCurrent = current != null && current.path != null && current.path.equals(song.path);
+            indicator.setVisibility(isCurrent ? View.VISIBLE : View.INVISIBLE);
+            title.setTypeface(Typeface.create("sans-serif", isCurrent ? Typeface.BOLD : Typeface.NORMAL));
+            indicator.setImageTintList(ColorStateList.valueOf(0xFFF0D5B8));
+            indicator.setImageResource(controller.isPlaying() && isCurrent ? R.drawable.ic_pause : R.drawable.ic_play);
+
+            int fallback = new int[]{
+                    R.drawable.bg_art_sunset, R.drawable.bg_art_ocean, R.drawable.bg_art_amber,
+                    R.drawable.bg_art_violet, R.drawable.bg_art_rose, R.drawable.bg_art_forest
+            }[(Math.abs(((song.album == null ? "" : song.album) + song.title).hashCode())) % 6];
+            ArtworkLoader.bind(MainActivity.this, song, art, ArtworkLoader.thumbPx(MainActivity.this), fallback, 0);
+            art.setClipToOutline(true);
+            return row;
+        }
+    }
+
+    private final class QueueAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return queue.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return queue.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View row = convertView;
+            if (row == null) {
+                row = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_queue, parent, false);
+            }
+            Song song = queue.get(position);
+            TextView indexView = row.findViewById(R.id.queue_index);
+            TextView title = row.findViewById(R.id.queue_title);
+            TextView subtitle = row.findViewById(R.id.queue_subtitle);
+            ImageView art = row.findViewById(R.id.queue_art);
+            ImageView remove = row.findViewById(R.id.queue_remove);
+
+            boolean isCurrent = position == controller.getIndex();
+            indexView.setText(isCurrent ? "\u25B6" : String.valueOf(position + 1));
+            indexView.setTextColor(isCurrent ? 0xFFF0D5B8 : 0x99FFFFFF);
+            title.setText(song.title);
+            title.setTypeface(Typeface.create("sans-serif", isCurrent ? Typeface.BOLD : Typeface.NORMAL));
+            subtitle.setText(song.artist);
+            int fallback = new int[]{
+                    R.drawable.bg_art_sunset, R.drawable.bg_art_ocean, R.drawable.bg_art_amber,
+                    R.drawable.bg_art_violet, R.drawable.bg_art_rose, R.drawable.bg_art_forest
+            }[(Math.abs(((song.album == null ? "" : song.album) + song.title).hashCode())) % 6];
+            ArtworkLoader.bind(MainActivity.this, song, art, ArtworkLoader.thumbPx(MainActivity.this), fallback, 0);
+            art.setClipToOutline(true);
+            final int pos = position;
+            remove.setOnClickListener(v -> controller.removeAt(pos));
+            return row;
+        }
     }
 }
