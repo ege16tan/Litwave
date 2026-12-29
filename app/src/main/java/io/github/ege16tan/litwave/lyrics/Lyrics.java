@@ -14,8 +14,17 @@ public final class Lyrics {
         return lines.isEmpty();
     }
 
-    /** Index of the last line whose time is <= positionMs, or -1. */
+    /** True when at least one line has a time stamp (timeMs >= 0). Plain text lyrics have none. */
+    public boolean hasTiming() {
+        for (LyricLine line : lines) {
+            if (line.timeMs >= 0) return true;
+        }
+        return false;
+    }
+
+    /** Index of the last line whose time is <= positionMs, or -1 (also -1 for untimed lyrics). */
     public int indexAt(long positionMs) {
+        if (lines.isEmpty() || !hasTiming()) return -1;
         int lo = 0;
         int hi = lines.size() - 1;
         int result = -1;

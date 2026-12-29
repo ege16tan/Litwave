@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 /**
  * Minimal LRC parser. Supports [mm:ss], [mm:ss.xx], [mm:ss.xxx], several time tags
  * on one line and the tags [ti:], [ar:], [al:], [offset:].
+ * {@link #parsePlain(String)} turns plain text lyrics (without time tags) into untimed lines.
  */
 public final class LrcParser {
 
@@ -78,6 +79,25 @@ public final class LrcParser {
             }
         }
         Collections.sort(lyrics.lines, (a, b) -> Long.compare(a.timeMs, b.timeMs));
+        return lyrics;
+    }
+
+    /**
+     * Parses plain text lyrics without time tags. Each non-empty line becomes an untimed
+     * {@link LyricLine} with timeMs = -1. LRC meta tags such as [ti:..] are skipped.
+     */
+    public static Lyrics parsePlain(String text) {
+        Lyrics lyrics = new Lyrics();
+        if (text == null) return lyrics;
+        if (text.startsWith("\uFEFF")) text = text.substring(1);
+        String[] rawLines = text.split("\\r\\n|\\n|\\r");
+        for (String raw : rawLines) {
+            String line = raw.replace("\uFEFF", "").trim();
+            if (line.isEmpty()) continue;
+            if (TIME_TAG.matcher(line).lookingAt()) continue;
+            if (META_TAG.matcher(line).matches()) continue;
+            lyrics.lines.add(new LyricLine(-1, line));
+        }
         return lyrics;
     }
 
