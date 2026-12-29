@@ -1,17 +1,20 @@
 # Litwave
 
-Android-App (Demo). Die App zeigt das dunkle Litwave-Design als UI-Demo mit Beispieldaten: Kopfzeile, Tabs (Titel, Alben, Ordner), Liste und Mini-Player unten. Echte Musikdateien werden noch nicht gelesen.
+Android-App (Demo). Die App liest Musik vom Gerät (MediaStore), zeigt Titel, Alben und Ordner und spielt Songs mit einem eigenen Song-Screen ab.
 
 - Paket: `io.github.ege16tan.litwave`
 - Label: `Litwave`
-- Version: `0.3.0`
+- Version: `0.4.0`
 - Android: minSdk 24 (Android 7.0+), targetSdk 35
 
-## Bedienung
+## Funktionen
 
-- Tabs antippen wechselt die Liste (Beispieldaten).
-- Eintrag antippen setzt den Titel im Mini-Player und zeigt „Pause“.
-- Play/Pause wechselt das Symbol. Zurück/Weiter wechselt den Titel in der aktuellen Liste.
+- **Berechtigung:** Beim ersten Start fragt Litwave nach Zugriff auf Audio (Android 13+: „Musik und Audio“, älter: Speicher). Ohne Berechtigung zeigt die App einen Hinweis mit Button.
+- **Ordner scannen:** Das Drei-Punkte-Menü oben rechts öffnet „Ordner scannen“. Dort wählt man mit Häkchen, welche Ordner gelesen werden. „Alle“ wählt alle Ordner. Im Tab „Ordner“ zeigt ein Tipp auf einen Ordner nur dessen Titel.
+- **Titel, Alben, Ordner:** echte Daten vom Gerät. Alben und Ordner werden aus den gescannten Titeln gebildet.
+- **Wiedergabe:** Titel antippen startet den Song und öffnet den Song-Screen. Der Mini-Player unten steuert Play/Pause, Zurück und Weiter. Antippen öffnet den Song-Screen.
+- **Song-Screen:** großes Cover (eingebettetes Bild oder Farbverlauf), Titel, Interpret, Lyrics-Button „Liedtexte“ auf dem Cover und als Icon, Favorit/Plus (noch ohne Funktion), Fortschrittsleiste zum Spulen, Shuffle, Zurück, Play/Pause, Weiter, Wiederholen.
+- **Liedtexte:** Der Lyrics-Button öffnet ein Panel. Liedertexte im `.lilt`-Format folgen im nächsten Schritt.
 
 ## Signatur
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_lyrics">Liedtexte</string>
+    <string name="player_lyrics_title">Liedtexte</string>
+    <string name="player_cd_lyrics">Liedtexte anzeigen</string>
+    <string name="player_cd_close">Schließen</string>
+    <string name="player_cd_close_lyrics">Liedtexte schließen</string>
+    <string name="player_cd_repeat">Wiederholen</string>
+    <string name="player_lyrics_empty">Für diesen Song sind noch keine Liedtexte vorhanden.</string>
+    <string name="player_lyrics_hint">Liedtexte im Litwave-Format folgen im nächsten Schritt.</string>
+</resources>
