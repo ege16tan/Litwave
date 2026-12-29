@@ -1,11 +1,17 @@
 # Litwave
 
-Android-App (Demo). Aktuell zeigt die App nur „Hello World“ – so testen wir, ob der APK-Build und der Start klappen.
+Android-App (Demo). Die App zeigt jetzt das dunkle Litwave-Design als UI-Demo mit Beispieldaten: Kopfzeile, Tabs (Titel, Alben, Ordner), Liste und Mini-Player unten. Echte Musikdateien werden noch nicht gelesen.
 
 - Paket: `io.github.ege16tan.litwave`
 - Label: `Litwave`
-- Version: `0.1.0`
+- Version: `0.2.0`
 - Android: minSdk 24 (Android 7.0+), targetSdk 35
+
+## Bedienung
+
+- Tabs antippen wechselt die Liste (Beispieldaten).
+- Eintrag antippen setzt den Titel im Mini-Player und zeigt „Pause“.
+- Play/Pause wechselt das Symbol. Zurück/Weiter wechselt den Titel in der aktuellen Liste.
 
 ## Bauen
 

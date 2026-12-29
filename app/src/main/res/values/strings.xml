@@ -1,4 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Litwave</string>
+    <string name="tab_titles">Titel</string>
+    <string name="tab_albums">Alben</string>
+    <string name="tab_folders">Ordner</string>
+    <string name="breadcrumb_storage">Interner Speicher</string>
+    <string name="breadcrumb_separator">\u203A</string>
+    <string name="breadcrumb_current">Musik</string>
+    <string name="sort_name">Name</string>
+    <string name="cd_search">Suche</string>
+    <string name="cd_menu">Menü</string>
+    <string name="cd_favorite">Favoriten</string>
+    <string name="cd_shuffle">Zufallswiedergabe</string>
+    <string name="cd_previous">Zurück</string>
+    <string name="cd_play">Abspielen</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_next">Weiter</string>
+    <string name="cd_queue">Warteschlange</string>
 </resources>
