@@ -1,6 +1,6 @@
 # Litwave – Roadmap
 
-Diese Datei ist der Arbeitsplan. Alle fünf Phasen sind umgesetzt und als ein Release `v0.9.0-demo` veröffentlicht. Der Test auf dem Handy steht noch aus.
+Diese Datei ist der Arbeitsplan. Alle fünf Phasen sind umgesetzt und als Release `v0.9.0-demo` veröffentlicht. Danach folgte `0.10.0` mit Liedtexten aus Tags und online, Playlisten, besserer Suche, neuen Player-Funktionen und Layouts für große Bildschirme. Der Test auf dem Handy steht noch aus und wird vom Nutzer gemacht.
 
 Status: `[ ]` offen · `[~]` in Arbeit · `[x]` fertig
 
@@ -11,14 +11,16 @@ Status: `[ ]` offen · `[~]` in Arbeit · `[x]` fertig
 | 3 | Song-Screen und Wiedergabe komplett | 0.7.0 | [x] |
 | 4 | Liedtexte (LRC, entfernbar) | 0.8.0 | [x] |
 | 5 | Hintergrund, Stabilität, Feinschliff | 0.9.0 | [x] |
+| Nachtrag | Tags + Online-Liedtexte, Suche, Playlisten, große Bildschirme | 0.10.0 | [x] |
 
-Hinweis: Die Phasen 1–4 wurden direkt zusammen mit Phase 5 in Version 0.9.0 gebaut (ein Release statt vier), weil danach Codex übernimmt.
+Hinweis: Die Phasen 1–4 wurden direkt zusammen mit Phase 5 in Version 0.9.0 gebaut (ein Release statt vier), weil danach Codex übernimmt. Der Nachtrag 0.10.0 ist Feinschliff obendrauf (Release `v0.10.0-demo`).
 
 ## Regeln
 
 - Java ohne AndroidX und ohne externe Bibliotheken (wie bisher).
 - Feste Release-Signatur über GitHub Actions. Der Keystore bleibt in den GitHub-Secrets.
-- Liedtexte sind ein eigener, entfernbarer Baustein (siehe Phase 4). `.lilt` kommt später; die Entscheidung ist offen.
+- Liedtexte sind ein eigener, entfernbarer Baustein (siehe Phase 4 und README „Liedtexte entfernen“). `.lilt` kommt später; die Entscheidung ist offen.
+- Litwave ist eine native Android-App in Java – kein Flutter. Große Bildschirme, Tablets, Querformat, Chromebooks und DeX werden über Android-Layouts unterstützt. Eine PC-/Desktop-Version ist offen (siehe „Später / offen“).
 
 ## Ist-Stand (0.4.0)
 
@@ -99,9 +101,24 @@ Ziel: Musik läuft zuverlässig weiter, auch wenn die App nicht im Vordergrund i
 - [x] Feinschliff: Abstände, Schriften, dunkles Design, Inhaltsbeschreibungen
 - [x] Abschluss-Test: kompletter Durchlauf auf dem Handy, Update über Obtainium (offen – Nutzer testet)
 
+## Nachtrag 0.10.0 – Feinschliff nach der Roadmap [x]
+
+Ziel: Liedtexte funktionieren auch ohne `.lrc`-Datei, dazu Playlisten, bessere Suche, neue Player-Funktionen und Layouts für große Bildschirme.
+
+- [x] Eingebettete Liedtexte aus Tags: ID3v2 `USLT`/`SYLT` (MP3, `SYLT` mit Millisekunden wird zu LRC), Vorbis `SYNCEDLYRICS`/`LYRICS`/`UNSYNCEDLYRICS` (FLAC, OGG/Opus), MP4 `©lyr`/`©lrc`; Klartext ohne Zeitmarken wird lesbar angezeigt
+- [x] Online-Liedtexte über LRCLIB (kostenlos, ohne Schlüssel): automatische Suche bei fehlendem lokalem Text (wenn das Panel offen ist), manuelle Suche nach Titel/Interpret, Quellenanzeige, Cache (gefunden 30 Tage, nicht gefunden 6 Stunden), Hinweis bei fehlender Internetverbindung; neue Berechtigung `INTERNET`
+- [x] Suche: mehrere Wörter (UND), Felder Titel/Interpret/Album/Album-Interpret/Ordner/Pfad/Dateiname/Genre/Jahr/Format, Groß-/Kleinschreibung und Umlaute egal, Relevanz-Sortierung, Hervorhebung der Suchwörter, X-Knopf im Feld, Trefferzahl im Breadcrumb, 120-ms-Verzögerung beim Tippen
+- [x] Playlisten: eigene Ansicht (Menü → „Playlisten“), anlegen, löschen, Titel hinzufügen/entfernen, Playlist oder einzelnen Titel abspielen; Speicherung in `filesDir/playlists.json` (`PlaylistStore`); im Player „Zu Playlist hinzufügen“
+- [x] Song-Screen: Einschlaftimer (5/10/15/30/60 Minuten, „Nach diesem Titel“), Tempo 0,5×–2,0×, runder Play-Knopf, aufgeräumte Abstände
+- [x] UI-Politur: abgerundete Cover in der Liste, Ripple-Feedback für Zeilen und Warteschlange, nachgeschärfte dunkle Farben
+- [x] Große Bildschirme: zweispaltiger Player im Querformat (`layout-land`) und auf Tablets (`layout-sw600dp`), zentrierte Spalte für den Hauptbildschirm ab 720 dp (`layout-sw720dp`), Mehrfenster/freeform (`resizeableActivity`)
+- [x] Tastatur: im Player Leertaste/Enter = Play/Pause, ←/→ = ±5 Sekunden, Esc; auf dem Hauptbildschirm Strg+F = Suche, Esc = Suche schließen
+- [x] Parser- und Client-Tests mit erzeugten Dateien unter `javac` (TagReader, LRC, LRCLIB-Client, Cache; Gerätetest offen)
+- [ ] Gerätetest 0.10.0 auf dem Handy (offen – Nutzer testet): Liedtexte aus Tags und online, Playlisten, Suche, Einschlaftimer, Tempo, Querformat/Tablet
+
 ## Später / offen
 
 - `.lilt`-Format einbinden (Spec im Repo `lilt` klären, Parser bauen); ersetzt Phase 4 oder kommt dazu
-- Playlists
+- Eigene PC-/Desktop-Version (Flutter-Neuentwicklung oder separates Desktop-Programm) – Entscheidung offen. Litwave selbst ist nativ Android (Java), kein Flutter; große Bildschirme, Tablets, Chromebooks und DeX werden über Android-Layouts unterstützt.
 - Metadaten bearbeiten
-- Tablet- und Querformat-Layout
+- Playlisten umbenennen und umsortieren (Datenmodell kann Umbenennen bereits, Bedienung fehlt)
