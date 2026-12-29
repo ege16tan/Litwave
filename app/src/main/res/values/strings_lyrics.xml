@@ -5,5 +5,19 @@
     <string name="lyrics_cd_show">Liedtexte anzeigen</string>
     <string name="lyrics_cd_close">Liedtexte schließen</string>
     <string name="lyrics_empty">Für diesen Song sind noch keine Liedtexte vorhanden.</string>
-    <string name="lyrics_hint">Lege eine .lrc-Datei mit demselben Namen wie die Audiodatei in denselben Ordner.</string>
+    <string name="lyrics_hint">Litwave sucht online. Du kannst auch eine .lrc-Datei neben die Audiodatei legen.</string>
+    <string name="lyrics_loading_local">Liedtext wird geladen …</string>
+    <string name="lyrics_search_online">Online suchen</string>
+    <string name="lyrics_retry">Erneut suchen</string>
+    <string name="lyrics_edit_query">Titel/Interpret ändern</string>
+    <string name="lyrics_searching">Suche Liedtext online …</string>
+    <string name="lyrics_not_found">Kein Liedtext gefunden.</string>
+    <string name="lyrics_online_error">Liedtext konnte nicht geladen werden. Prüfe die Internetverbindung.</string>
+    <string name="lyrics_source_local">Gefunden in Datei oder Titel-Tags</string>
+    <string name="lyrics_source_online">Quelle: LRCLIB · %1$s – %2$s</string>
+    <string name="lyrics_source_online_plain">Quelle: LRCLIB (online)</string>
+    <string name="lyrics_dialog_title">Liedtext online suchen</string>
+    <string name="lyrics_dialog_title_hint">Titel</string>
+    <string name="lyrics_dialog_artist_hint">Interpret</string>
+    <string name="lyrics_action_search">Suchen</string>
 </resources>
