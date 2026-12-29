@@ -13,9 +13,12 @@ import java.util.Locale;
 /**
  * Reads tags directly from audio files: ID3v1/ID3v2 (MP3, AAC), MP4 atoms (M4A),
  * FLAC metadata blocks and Ogg Vorbis/Opus comments. Pure Java, no Android classes.
+ * Embedded lyrics (ID3 USLT/SYLT, Vorbis LYRICS/UNSYNCEDLYRICS/SYNCEDLYRICS, MP4 (c)lyr)
+ * are read on demand through {@link #readLyrics(File)}.
  */
-final class TagReader {
+public final class TagReader {
 
+    private static final int MAX_LYRICS_BYTES = 2 * 1024 * 1024;
     private static final Charset ISO = StandardCharsets.ISO_8859_1;
     private static final Charset UTF8 = StandardCharsets.UTF_8;
     private static final Charset UTF16 = StandardCharsets.UTF_16;
@@ -44,27 +47,78 @@ final class TagReader {
             return tags;
         }
         try {
-            byte[] head = new byte[12];
-            int headLen = readAt(file, 0, head);
-            String name = file.getName().toLowerCase(Locale.ROOT);
-            tags.format = formatFor(name, head, headLen);
-            if (startsWith(head, headLen, 0, "fLaC") || name.endsWith(".flac")) {
-                readFlac(file, tags);
-            } else if (startsWith(head, headLen, 0, "OggS")
-                    || name.endsWith(".ogg") || name.endsWith(".oga") || name.endsWith(".opus")) {
-                readOgg(file, tags);
-            } else if ((headLen >= 8 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p')
-                    || name.endsWith(".m4a") || name.endsWith(".m4b") || name.endsWith(".mp4")) {
-                readMp4(file, tags);
-            } else if (startsWith(head, headLen, 0, "ID3") || name.endsWith(".mp3") || name.endsWith(".aac")) {
-                readId3v2(file, tags);
-                if (name.endsWith(".mp3")) {
-                    readId3v1(file, tags);
-                }
-            }
+            readInto(file, tags, null);
         } catch (Exception ignored) {
         }
         return tags;
+    }
+
+    /**
+     * Reads embedded lyrics from an audio file. Returns LRC text when the file has synced
+     * lyrics (ID3 SYLT, Vorbis SYNCEDLYRICS), otherwise plain lyrics text (ID3 USLT,
+     * Vorbis LYRICS/UNSYNCEDLYRICS, MP4 (c)lyr). Returns an empty string when no lyrics are
+     * embedded or the file cannot be read. AudioTags is not filled here, so MetadataCache
+     * never stores lyrics.
+     */
+    public static String readLyrics(File file) {
+        if (file == null || !file.isFile()) return "";
+        try {
+            LyricsSink sink = new LyricsSink();
+            readInto(file, null, sink);
+            return sink.best();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void readInto(File file, AudioTags tags, LyricsSink sink) {
+        byte[] head = new byte[12];
+        int headLen;
+        try {
+            headLen = readAt(file, 0, head);
+        } catch (Exception e) {
+            headLen = 0;
+        }
+        String name = file.getName().toLowerCase(Locale.ROOT);
+        if (tags != null) tags.format = formatFor(name, head, headLen);
+        if (startsWith(head, headLen, 0, "fLaC") || name.endsWith(".flac")) {
+            readFlac(file, tags, sink);
+        } else if (startsWith(head, headLen, 0, "OggS")
+                || name.endsWith(".ogg") || name.endsWith(".oga") || name.endsWith(".opus")) {
+            readOgg(file, tags, sink);
+        } else if ((headLen >= 8 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p')
+                || name.endsWith(".m4a") || name.endsWith(".m4b") || name.endsWith(".mp4")) {
+            readMp4(file, tags, sink);
+        } else if (startsWith(head, headLen, 0, "ID3") || name.endsWith(".mp3") || name.endsWith(".aac")) {
+            readId3v2(file, tags, sink);
+            if (tags != null && name.endsWith(".mp3")) {
+                readId3v1(file, tags);
+            }
+        }
+    }
+
+    /** Collects embedded lyrics: the first non-empty synced text wins over plain text. */
+    private static final class LyricsSink {
+        private String synced = "";
+        private String plain = "";
+
+        void offerSynced(String text) {
+            String clean = cleanLyricsText(text);
+            if (synced.isEmpty() && !clean.isEmpty()) {
+                synced = limitBytes(clean, MAX_LYRICS_BYTES);
+            }
+        }
+
+        void offerPlain(String text) {
+            String clean = cleanLyricsText(text);
+            if (plain.isEmpty() && !clean.isEmpty()) {
+                plain = limitBytes(clean, MAX_LYRICS_BYTES);
+            }
+        }
+
+        String best() {
+            return !synced.isEmpty() ? synced : plain;
+        }
     }
 
     static String formatFromName(String path) {
@@ -97,7 +151,7 @@ final class TagReader {
 
     // ---------------------------------------------------------------- ID3v2
 
-    private static void readId3v2(File file, AudioTags tags) {
+    private static void readId3v2(File file, AudioTags tags, LyricsSink sink) {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
             long fileLen = raf.length();
             if (fileLen < 10) return;
@@ -132,7 +186,7 @@ final class TagReader {
                     int fsize = ((data[pos + 3] & 0xFF) << 16) | ((data[pos + 4] & 0xFF) << 8) | (data[pos + 5] & 0xFF);
                     int off = pos + 6;
                     if (fsize <= 0 || off + fsize > data.length) break;
-                    handleId3Frame(id, data, off, fsize, tags);
+                    handleId3Frame(id, data, off, fsize, tags, sink);
                     pos = off + fsize;
                 } else {
                     if (pos + 10 > data.length) break;
@@ -162,9 +216,9 @@ final class TagReader {
                             byte[] sub = new byte[fsize];
                             System.arraycopy(data, off, sub, 0, fsize);
                             sub = deUnsync(sub);
-                            handleId3Frame(id, sub, 0, sub.length, tags);
+                            handleId3Frame(id, sub, 0, sub.length, tags, sink);
                         } else {
-                            handleId3Frame(id, data, off, fsize, tags);
+                            handleId3Frame(id, data, off, fsize, tags, sink);
                         }
                     }
                     pos += 10 + (int) fsizeLong;
@@ -184,7 +238,16 @@ final class TagReader {
         return true;
     }
 
-    private static void handleId3Frame(String id, byte[] data, int off, int len, AudioTags tags) {
+    private static void handleId3Frame(String id, byte[] data, int off, int len, AudioTags tags, LyricsSink sink) {
+        if (id.equals("USLT") || id.equals("USL")) {
+            if (sink != null) sink.offerPlain(decodeId3Lyrics(data, off, len));
+            return;
+        }
+        if (id.equals("SYLT") || id.equals("SLT")) {
+            if (sink != null) sink.offerSynced(decodeId3SyncedLyrics(data, off, len));
+            return;
+        }
+        if (tags == null) return;
         switch (id) {
             case "TIT2": case "TT2":
                 if (tags.title.isEmpty()) tags.title = decodeId3Text(data, off, len);
@@ -236,6 +299,101 @@ final class TagReader {
             sb.append(t);
         }
         return sb.toString().trim();
+    }
+
+    private static Charset id3Charset(int enc) {
+        switch (enc) {
+            case 1: return UTF16;
+            case 2: return UTF16BE;
+            case 3: return UTF8;
+            default: return ISO;
+        }
+    }
+
+    private static int id3TerminatorSize(int enc) {
+        return (enc == 1 || enc == 2) ? 2 : 1;
+    }
+
+    private static int findId3Terminator(byte[] d, int off, int end, int enc) {
+        if (enc == 1 || enc == 2) {
+            for (int i = off; i + 1 < end; i += 2) {
+                if (d[i] == 0 && d[i + 1] == 0) return i;
+            }
+            return end;
+        }
+        for (int i = off; i < end; i++) {
+            if (d[i] == 0) return i;
+        }
+        return end;
+    }
+
+    private static String decodeId3Raw(byte[] d, int off, int len, int enc) {
+        if (len <= 0 || off < 0 || off + len > d.length) return "";
+        String raw = new String(d, off, len, id3Charset(enc));
+        if (!raw.isEmpty() && raw.charAt(0) == '\uFEFF') raw = raw.substring(1);
+        return raw.replace("\uFEFF", "");
+    }
+
+    /** ID3v2 USLT/USL: encoding, language (3 bytes), descriptor, lyrics text. */
+    private static String decodeId3Lyrics(byte[] d, int off, int len) {
+        if (len <= 4 || off < 0 || off + len > d.length) return "";
+        int enc = d[off] & 0xFF;
+        if (enc > 3) enc = 0;
+        int end = off + len;
+        int p = off + 4;
+        int term = findId3Terminator(d, p, end, enc);
+        p = Math.min(end, term + id3TerminatorSize(enc));
+        return cleanLyricsText(decodeId3Raw(d, p, end - p, enc));
+    }
+
+    /** ID3v2 SYLT/SLT synced lyrics with millisecond timestamps, converted to LRC text. */
+    private static String decodeId3SyncedLyrics(byte[] d, int off, int len) {
+        if (len <= 7 || off < 0 || off + len > d.length) return "";
+        int enc = d[off] & 0xFF;
+        if (enc > 3) enc = 0;
+        int timeFormat = d[off + 4] & 0xFF;
+        if (timeFormat != 2) return "";
+        int end = off + len;
+        int termSize = id3TerminatorSize(enc);
+        int p = off + 6;
+        int term = findId3Terminator(d, p, end, enc);
+        p = Math.min(end, term + termSize);
+        StringBuilder sb = new StringBuilder();
+        while (p + termSize + 4 <= end) {
+            int textEnd = findId3Terminator(d, p, end, enc);
+            if (textEnd + termSize + 4 > end) break;
+            String text = decodeId3Raw(d, p, textEnd - p, enc).replace('\n', ' ').trim();
+            long ms = be32(d, textEnd + termSize);
+            p = textEnd + termSize + 4;
+            if (ms < 0 || ms > 24L * 60L * 60L * 1000L) continue;
+            sb.append('[').append(formatLrcTime(ms)).append(']');
+            if (!text.isEmpty()) sb.append(' ').append(text);
+            sb.append('\n');
+        }
+        return cleanLyricsText(sb.toString());
+    }
+
+    private static String formatLrcTime(long ms) {
+        long sec = ms / 1000L;
+        long centis = (ms % 1000L) / 10L;
+        return String.format(Locale.US, "%02d:%02d.%02d", sec / 60L, sec % 60L, centis);
+    }
+
+    private static String cleanLyricsText(String raw) {
+        if (raw == null) return "";
+        String s = raw.replace("\uFEFF", "");
+        int nul = s.indexOf('\u0000');
+        if (nul >= 0) s = s.substring(0, nul);
+        s = s.replace("\r\n", "\n").replace('\r', '\n');
+        return s.trim();
+    }
+
+    private static String limitBytes(String text, int maxBytes) {
+        byte[] bytes = text.getBytes(UTF8);
+        if (bytes.length <= maxBytes) return text;
+        int end = maxBytes;
+        while (end > 0 && (bytes[end] & 0xC0) == 0x80) end--;
+        return new String(bytes, 0, end, UTF8).trim();
     }
 
     private static String cleanGenre(String raw) {
@@ -291,7 +449,7 @@ final class TagReader {
 
     // ------------------------------------------------------------------- MP4
 
-    private static void readMp4(File file, AudioTags tags) {
+    private static void readMp4(File file, AudioTags tags, LyricsSink sink) {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
             long total = raf.length();
             long pos = 0;
@@ -315,7 +473,7 @@ final class TagReader {
                     byte[] moov = new byte[(int) size];
                     raf.seek(pos);
                     raf.readFully(moov);
-                    parseAtoms(moov, (int) header, moov.length, tags, 0);
+                    parseAtoms(moov, (int) header, moov.length, tags, sink, 0);
                     break;
                 }
                 pos += size;
@@ -324,7 +482,7 @@ final class TagReader {
         }
     }
 
-    private static void parseAtoms(byte[] b, int start, int end, AudioTags tags, int depth) {
+    private static void parseAtoms(byte[] b, int start, int end, AudioTags tags, LyricsSink sink, int depth) {
         if (depth > 8) return;
         int pos = start;
         while (pos + 8 <= end) {
@@ -342,15 +500,15 @@ final class TagReader {
             int dataStart = pos + header;
             int dataEnd = (int) (pos + size);
             if (type.equals("mvhd")) {
-                parseMvhd(b, dataStart, dataEnd, tags);
+                if (tags != null) parseMvhd(b, dataStart, dataEnd, tags);
             } else if (type.equals("ilst")) {
-                parseIlst(b, dataStart, dataEnd, tags);
+                parseIlst(b, dataStart, dataEnd, tags, sink);
             } else if (type.equals("udta")) {
-                parseAtoms(b, dataStart, dataEnd, tags, depth + 1);
+                parseAtoms(b, dataStart, dataEnd, tags, sink, depth + 1);
             } else if (type.equals("meta")) {
-                parseAtoms(b, dataStart + 4, dataEnd, tags, depth + 1);
+                parseAtoms(b, dataStart + 4, dataEnd, tags, sink, depth + 1);
             } else if (type.equals("moov")) {
-                parseAtoms(b, dataStart, dataEnd, tags, depth + 1);
+                parseAtoms(b, dataStart, dataEnd, tags, sink, depth + 1);
             }
             pos = dataEnd;
         }
@@ -374,7 +532,7 @@ final class TagReader {
         }
     }
 
-    private static void parseIlst(byte[] b, int start, int end, AudioTags tags) {
+    private static void parseIlst(byte[] b, int start, int end, AudioTags tags, LyricsSink sink) {
         int pos = start;
         while (pos + 8 <= end) {
             long size = be32(b, pos);
@@ -387,7 +545,7 @@ final class TagReader {
                 String dtype = new String(b, p + 4, 4, ISO);
                 if (dsize < 8 || dsize > itemEnd - p) break;
                 if (dtype.equals("data") && dsize >= 16) {
-                    handleIlstValue(type, b, p + 16, (int) dsize - 16, tags);
+                    handleIlstValue(type, b, p + 16, (int) dsize - 16, tags, sink);
                 }
                 p += (int) dsize;
             }
@@ -395,7 +553,16 @@ final class TagReader {
         }
     }
 
-    private static void handleIlstValue(String type, byte[] b, int off, int len, AudioTags tags) {
+    private static void handleIlstValue(String type, byte[] b, int off, int len, AudioTags tags, LyricsSink sink) {
+        if ("\u00A9lyr".equals(type) || "\u00A9lrc".equals(type)) {
+            if (sink != null) {
+                String text = cleanLyricsText(utf8(b, off, len));
+                if ("\u00A9lrc".equals(type)) sink.offerSynced(text);
+                else sink.offerPlain(text);
+            }
+            return;
+        }
+        if (tags == null) return;
         switch (type) {
             case "\u00A9nam":
                 if (tags.title.isEmpty()) tags.title = utf8(b, off, len);
@@ -428,7 +595,7 @@ final class TagReader {
 
     // ------------------------------------------------------------------ FLAC
 
-    private static void readFlac(File file, AudioTags tags) {
+    private static void readFlac(File file, AudioTags tags, LyricsSink sink) {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
             long total = raf.length();
             if (total < 8) return;
@@ -448,7 +615,7 @@ final class TagReader {
                 long size = ((long) b1 << 16) | ((long) b2 << 8) | b3;
                 long dataPos = pos + 4;
                 if (dataPos + size > total) break;
-                if (type == 0 && size >= 18 && size <= 100) {
+                if (type == 0 && tags != null && size >= 18 && size <= 100) {
                     byte[] si = new byte[(int) size];
                     raf.seek(dataPos);
                     raf.readFully(si);
@@ -462,7 +629,7 @@ final class TagReader {
                     byte[] vc = new byte[(int) size];
                     raf.seek(dataPos);
                     raf.readFully(vc);
-                    parseVorbisComment(vc, 0, vc.length, tags);
+                    parseVorbisComment(vc, 0, vc.length, tags, sink);
                 }
                 pos = dataPos + size;
                 if (last) break;
@@ -473,7 +640,7 @@ final class TagReader {
 
     // ------------------------------------------------------------------- OGG
 
-    private static void readOgg(File file, AudioTags tags) {
+    private static void readOgg(File file, AudioTags tags, LyricsSink sink) {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
             long total = raf.length();
             if (total < 27) return;
@@ -519,13 +686,13 @@ final class TagReader {
             if (packets.size() >= 2) {
                 byte[] c = packets.get(1);
                 if (startsWith(c, c.length, 1, "vorbis")) {
-                    parseVorbisComment(c, 7, c.length, tags);
+                    parseVorbisComment(c, 7, c.length, tags, sink);
                 } else if (startsWith(c, c.length, 0, "OpusTags")) {
-                    parseVorbisComment(c, 8, c.length, tags);
+                    parseVorbisComment(c, 8, c.length, tags, sink);
                 }
             }
 
-            if (sampleRate > 0) {
+            if (sampleRate > 0 && tags != null) {
                 int tailLen = (int) Math.min(total, 65536);
                 byte[] tail = new byte[tailLen];
                 raf.seek(total - tailLen);
@@ -545,7 +712,7 @@ final class TagReader {
         }
     }
 
-    private static void parseVorbisComment(byte[] b, int off, int end, AudioTags tags) {
+    private static void parseVorbisComment(byte[] b, int off, int end, AudioTags tags, LyricsSink sink) {
         if (off < 0 || off + 4 > end) return;
         long vendorLen = le32(b, off);
         long p = off + 4 + vendorLen;
@@ -564,6 +731,17 @@ final class TagReader {
             String key = entry.substring(0, eq).trim().toUpperCase(Locale.ROOT);
             String value = entry.substring(eq + 1).trim();
             if (value.isEmpty()) continue;
+            if (sink != null) {
+                if ("SYNCEDLYRICS".equals(key)) {
+                    sink.offerSynced(value);
+                    continue;
+                }
+                if ("LYRICS".equals(key) || "UNSYNCEDLYRICS".equals(key)) {
+                    sink.offerPlain(value);
+                    continue;
+                }
+            }
+            if (tags == null) continue;
             switch (key) {
                 case "TITLE":
                     if (tags.title.isEmpty()) tags.title = value;
