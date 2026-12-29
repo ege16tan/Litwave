@@ -2,21 +2,21 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?android:attr/selectableItemBackground"
+    android:background="@drawable/ui_bg_row"
     android:clickable="true"
     android:focusable="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="22dp"
+    android:paddingStart="20dp"
     android:paddingTop="8dp"
-    android:paddingEnd="12dp"
+    android:paddingEnd="10dp"
     android:paddingBottom="8dp">
 
     <ImageView
         android:id="@+id/queue_playing"
-        android:layout_width="18dp"
-        android:layout_height="18dp"
-        android:layout_marginEnd="10dp"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_marginEnd="12dp"
         android:importantForAccessibility="no"
         android:src="@drawable/ic_play"
         android:tint="@color/accent" />
@@ -45,17 +45,18 @@
             android:ellipsize="end"
             android:singleLine="true"
             android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
     <ImageView
         android:id="@+id/queue_remove"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
         android:layout_marginStart="6dp"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/queue_remove"
-        android:padding="9dp"
+        android:padding="10dp"
+        android:scaleType="centerInside"
         android:src="@drawable/ic_close"
         android:tint="@color/text_secondary" />
 </LinearLayout>
