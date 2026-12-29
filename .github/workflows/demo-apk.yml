@@ -39,15 +39,39 @@ jobs:
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 is missing."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/litwave-release.p12"
+
+      - name: Build signed release APK
+        env:
+          LITWAVE_KEYSTORE_FILE: ${{ runner.temp }}/litwave-release.p12
+          LITWAVE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          LITWAVE_KEY_ALIAS: litwave
+          LITWAVE_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$LITWAVE_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_PASSWORD is missing."
+            exit 1
+          fi
+          gradle assembleRelease --no-daemon
+
+      - name: Verify release signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk
 
       - name: Attach APK to release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "litwave-demo-${{ github.event.release.tag_name }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "litwave-demo-${{ github.event.release.tag_name }}.apk"
           gh release upload "${{ github.event.release.tag_name }}" "litwave-demo-${{ github.event.release.tag_name }}.apk" --clobber
 
       - name: Upload artifact
@@ -55,4 +79,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: litwave-demo-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
