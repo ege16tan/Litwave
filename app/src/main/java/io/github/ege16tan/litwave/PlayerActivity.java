@@ -13,9 +13,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.SeekBar;
@@ -23,6 +25,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 
 public class PlayerActivity extends Activity {
@@ -38,6 +41,16 @@ public class PlayerActivity extends Activity {
 
     private static final int TINT_ACTIVE = 0xFFF0D5B8;
     private static final int TINT_INACTIVE = 0xB3FFFFFF;
+    private static final float[] SPEED_VALUES = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+    private static final int[] SPEED_LABEL_RES = {
+            R.string.player_speed_050,
+            R.string.player_speed_075,
+            R.string.player_speed_100,
+            R.string.player_speed_125,
+            R.string.player_speed_150,
+            R.string.player_speed_200
+    };
+    private static final int[] SLEEP_MINUTES = {0, 5, 10, 15, 30, 60};
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PlayerController controller;
@@ -219,6 +232,33 @@ public class PlayerActivity extends Activity {
         super.onBackPressed();
     }
 
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_SPACE:
+                if (event.getRepeatCount() == 0) controller.playPause();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                controller.seekTo(Math.max(0, controller.getPositionMs() - 5000));
+                return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: {
+                int target = controller.getPositionMs() + 5000;
+                int duration = controller.getDurationMs();
+                if (duration > 0) target = Math.min(target, duration);
+                controller.seekTo(target);
+                return true;
+            }
+            case KeyEvent.KEYCODE_ESCAPE:
+                onBackPressed();
+                return true;
+            default:
+                return super.onKeyDown(keyCode, event);
+        }
+    }
+
     private void setupEdgeToEdge() {
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -248,6 +288,9 @@ public class PlayerActivity extends Activity {
     }
 
     private void syncUi() {
+        if (controller.consumeSpeedError()) {
+            Toast.makeText(this, R.string.player_speed_unsupported, Toast.LENGTH_SHORT).show();
+        }
         Song current = controller.getCurrentSong();
         if (current == null) {
             finish();
@@ -410,6 +453,9 @@ public class PlayerActivity extends Activity {
         if (song == null) return;
         final String[] items = {
                 getString(R.string.player_more_info),
+                getString(R.string.player_more_speed),
+                getString(R.string.player_more_sleep),
+                getString(R.string.player_playlist_add),
                 getString(R.string.player_more_folder),
                 getString(R.string.player_add_title)
         };
@@ -419,12 +465,179 @@ public class PlayerActivity extends Activity {
                     if (which == 0) {
                         showInfo(song);
                     } else if (which == 1) {
+                        showSpeedDialog();
+                    } else if (which == 2) {
+                        showSleepDialog();
+                    } else if (which == 3) {
+                        showAddToPlaylistDialog(song);
+                    } else if (which == 4) {
                         showFolder(song);
                     } else {
                         controller.addToQueue(song, false);
                         Toast.makeText(this, R.string.queue_added, Toast.LENGTH_SHORT).show();
                     }
                 })
+                .show();
+    }
+
+    private void showAddToPlaylistDialog(final Song song) {
+        if (song == null) return;
+        if (song.path == null || song.path.trim().isEmpty()) {
+            Toast.makeText(this, R.string.player_playlist_error, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<PlaylistStore.Playlist> playlists = PlaylistStore.list(this);
+        if (playlists.isEmpty()) {
+            showNewPlaylistDialog(song);
+            return;
+        }
+        final String[] items = new String[playlists.size() + 1];
+        for (int i = 0; i < playlists.size(); i++) {
+            items[i] = playlists.get(i).name;
+        }
+        items[playlists.size()] = getString(R.string.player_playlist_new);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.player_playlist_add)
+                .setItems(items, (d, which) -> {
+                    if (which == playlists.size()) {
+                        showNewPlaylistDialog(song);
+                    } else {
+                        addSongToPlaylist(song, playlists.get(which).name);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void addSongToPlaylist(Song song, String name) {
+        if (song == null || name == null) return;
+        if (!PlaylistStore.exists(this, name)) {
+            Toast.makeText(this, R.string.player_playlist_error, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean already = PlaylistStore.songPaths(this, name).contains(song.path);
+        if (already) {
+            Toast.makeText(this, getString(R.string.player_playlist_exists, name), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean added = PlaylistStore.addSong(this, name, song.path);
+        if (added) {
+            Toast.makeText(this, getString(R.string.player_playlist_added, name), Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, R.string.player_playlist_error, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showNewPlaylistDialog(final Song song) {
+        final EditText input = new EditText(this);
+        input.setHint(R.string.player_playlist_new_hint);
+        input.setSingleLine(true);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(input, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.player_playlist_new_title)
+                .setView(wrap)
+                .setPositiveButton(R.string.ok, null)
+                .setNegativeButton(R.string.cancel, null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String raw = input.getText() == null ? "" : input.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toast.makeText(PlayerActivity.this, R.string.player_playlist_name_empty, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (PlaylistStore.exists(PlayerActivity.this, raw)) {
+                dialog.dismiss();
+                addSongToPlaylist(song, raw);
+                return;
+            }
+            if (!PlaylistStore.create(PlayerActivity.this, raw)) {
+                Toast.makeText(PlayerActivity.this, R.string.player_playlist_error, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            addSongToPlaylist(song, raw);
+        }));
+        dialog.show();
+    }
+
+    private void showSpeedDialog() {
+        final String[] labels = new String[SPEED_LABEL_RES.length];
+        for (int i = 0; i < SPEED_LABEL_RES.length; i++) {
+            labels[i] = getString(SPEED_LABEL_RES[i]);
+        }
+        float current = controller.getSpeed();
+        int checked = 2;
+        for (int i = 0; i < SPEED_VALUES.length; i++) {
+            if (Math.abs(SPEED_VALUES[i] - current) < 0.01f) {
+                checked = i;
+                break;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.player_speed_title)
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    boolean ok = controller.setSpeed(SPEED_VALUES[which]);
+                    boolean error = controller.consumeSpeedError();
+                    if (!ok || error) {
+                        Toast.makeText(this, R.string.player_speed_unsupported, Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, getString(R.string.player_speed_set, labels[which]), Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void showSleepDialog() {
+        final String[] labels = {
+                getString(R.string.player_sleep_off),
+                getString(R.string.player_sleep_5),
+                getString(R.string.player_sleep_10),
+                getString(R.string.player_sleep_15),
+                getString(R.string.player_sleep_30),
+                getString(R.string.player_sleep_60),
+                getString(R.string.player_sleep_track)
+        };
+        int checked = 0;
+        if (controller.isSleepAfterCurrent()) {
+            checked = labels.length - 1;
+        } else {
+            long remaining = controller.getSleepTimerRemainingMs();
+            if (remaining > 0) {
+                long bestDiff = Long.MAX_VALUE;
+                for (int i = 1; i < SLEEP_MINUTES.length; i++) {
+                    long diff = Math.abs(SLEEP_MINUTES[i] * 60000L - remaining);
+                    if (diff < bestDiff) {
+                        bestDiff = diff;
+                        checked = i;
+                    }
+                }
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.player_sleep_title)
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    d.dismiss();
+                    if (which == labels.length - 1) {
+                        controller.setSleepTimerMinutes(0);
+                        controller.setSleepAfterCurrent(true);
+                        Toast.makeText(this, R.string.player_sleep_track_toast, Toast.LENGTH_SHORT).show();
+                    } else {
+                        controller.setSleepAfterCurrent(false);
+                        int minutes = SLEEP_MINUTES[which];
+                        controller.setSleepTimerMinutes(minutes);
+                        if (minutes <= 0) {
+                            Toast.makeText(this, R.string.player_sleep_off_toast, Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(this, getString(R.string.player_sleep_set, minutes), Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
                 .show();
     }
 

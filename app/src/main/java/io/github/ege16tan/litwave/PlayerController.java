@@ -9,6 +9,7 @@ import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -62,6 +63,11 @@ public final class PlayerController {
     private int repeatMode = REPEAT_OFF;
     private int errorSkips = 0;
     private int resumePosMs = 0;
+    private float speed = 1.0f;
+    private float appliedSpeed = 1.0f;
+    private boolean speedError = false;
+    private boolean sleepAfterCurrent = false;
+    private long sleepTimerEndUptime = 0L;
 
     private final AudioManager.OnAudioFocusChangeListener focusListener = new AudioManager.OnAudioFocusChangeListener() {
         @Override
@@ -97,6 +103,19 @@ public final class PlayerController {
             if (isPlaying()) {
                 saveSession();
                 mainHandler.postDelayed(this, 10000);
+            }
+        }
+    };
+
+    private final Runnable sleepTimerTask = new Runnable() {
+        @Override
+        public void run() {
+            sleepTimerEndUptime = 0L;
+            if (isPlaying()) {
+                pause();
+            } else {
+                notifyListeners();
+                saveSession();
             }
         }
     };
@@ -149,6 +168,7 @@ public final class PlayerController {
         if (shuffle) playedInShuffle.add(index);
         errorSkips = 0;
         resumePosMs = 0;
+        sleepAfterCurrent = false;
         openCurrent(0, true);
     }
 
@@ -168,6 +188,7 @@ public final class PlayerController {
         }
         if (index >= 0) addHistory(index);
         index = i;
+        sleepAfterCurrent = false;
         if (shuffle) playedInShuffle.add(i);
         errorSkips = 0;
         openCurrent(0, true);
@@ -204,6 +225,7 @@ public final class PlayerController {
             index = -1;
             releasePlayer();
             abandonFocus();
+            cancelSleepTimerInternal();
             mainHandler.removeCallbacks(saveTicker);
             notifyListeners();
             saveSession();
@@ -268,6 +290,7 @@ public final class PlayerController {
             if (autoPlay) {
                 requestFocus();
                 mp.start();
+                applySpeedIfNeeded();
                 ensureService();
                 scheduleSave();
             }
@@ -317,6 +340,10 @@ public final class PlayerController {
     }
 
     private void onTrackCompleted() {
+        if (sleepAfterCurrent) {
+            stopAfterCurrentTrack();
+            return;
+        }
         if (repeatMode == REPEAT_ONE) {
             restartCurrent();
             return;
@@ -483,6 +510,7 @@ public final class PlayerController {
             mediaPlayer.start();
         } catch (Exception ignored) {
         }
+        applySpeedIfNeeded();
         resumeOnFocus = false;
         ensureService();
         scheduleSave();
@@ -512,11 +540,13 @@ public final class PlayerController {
 
     public void next() {
         if (playlist.isEmpty()) return;
+        sleepAfterCurrent = false;
         advance(false);
     }
 
     public void previous() {
         if (playlist.isEmpty()) return;
+        sleepAfterCurrent = false;
         if (shuffle) {
             if (!history.isEmpty()) {
                 index = history.remove(history.size() - 1);
@@ -585,6 +615,7 @@ public final class PlayerController {
     /** Called by the service when it is destroyed while nothing is playing. */
     public void stopPlayback() {
         if (isPlaying()) return;
+        cancelSleepTimerInternal();
         if (mediaPlayer != null && prepared) {
             resumePosMs = getPositionMs();
         }
@@ -682,6 +713,108 @@ public final class PlayerController {
         }
     }
 
+    // ------------------------------------------------------- sleep timer, speed
+
+    public void setSleepTimerMinutes(int minutes) {
+        mainHandler.removeCallbacks(sleepTimerTask);
+        if (minutes <= 0) {
+            sleepTimerEndUptime = 0L;
+            notifyListeners();
+            return;
+        }
+        long delay = Math.max(1, minutes) * 60000L;
+        sleepTimerEndUptime = SystemClock.uptimeMillis() + delay;
+        mainHandler.postDelayed(sleepTimerTask, delay);
+        notifyListeners();
+    }
+
+    public void setSleepAfterCurrent(boolean on) {
+        sleepAfterCurrent = on;
+        notifyListeners();
+    }
+
+    public boolean isSleepAfterCurrent() {
+        return sleepAfterCurrent;
+    }
+
+    public long getSleepTimerRemainingMs() {
+        if (sleepTimerEndUptime <= 0L) return 0L;
+        return Math.max(0L, sleepTimerEndUptime - SystemClock.uptimeMillis());
+    }
+
+    private void cancelSleepTimerInternal() {
+        mainHandler.removeCallbacks(sleepTimerTask);
+        sleepTimerEndUptime = 0L;
+        sleepAfterCurrent = false;
+    }
+
+    private void stopAfterCurrentTrack() {
+        sleepAfterCurrent = false;
+        resumePosMs = 0;
+        try {
+            if (mediaPlayer != null) mediaPlayer.seekTo(0);
+        } catch (Exception ignored) {
+        }
+        abandonFocus();
+        mainHandler.removeCallbacks(saveTicker);
+        notifyListeners();
+        saveSession();
+    }
+
+    public float getSpeed() {
+        return speed;
+    }
+
+    /**
+     * Sets the playback speed (0.5x..2.0x). Returns false when the device
+     * rejected the speed; the previous speed is kept in that case.
+     */
+    public boolean setSpeed(float newSpeed) {
+        if (Float.isNaN(newSpeed)) return true;
+        float clamped = Math.max(0.5f, Math.min(2.0f, newSpeed));
+        float previous = speed;
+        speed = clamped;
+        if (isPlaying() && mediaPlayer != null && prepared) {
+            if (!applySpeed(mediaPlayer, clamped)) {
+                speed = previous;
+                speedError = true;
+                return false;
+            }
+            appliedSpeed = clamped;
+        }
+        notifyListeners();
+        return true;
+    }
+
+    /** Returns true once after a speed change failed; resets the flag. */
+    public boolean consumeSpeedError() {
+        if (!speedError) return false;
+        speedError = false;
+        return true;
+    }
+
+    private boolean applySpeed(MediaPlayer mp, float value) {
+        if (mp == null) return false;
+        try {
+            mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(value));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void applySpeedIfNeeded() {
+        if (mediaPlayer == null || !prepared) return;
+        if (Math.abs(appliedSpeed - speed) <= 0.001f) return;
+        if (applySpeed(mediaPlayer, speed)) {
+            appliedSpeed = speed;
+        } else {
+            speed = 1.0f;
+            appliedSpeed = 1.0f;
+            speedError = true;
+        }
+    }
+
     // ------------------------------------------------------------- internal
 
     private void notifyError(Song song) {
@@ -709,6 +842,7 @@ public final class PlayerController {
             mediaPlayer = null;
         }
         prepared = false;
+        appliedSpeed = 1.0f;
     }
 
     private void notifyListeners() {
