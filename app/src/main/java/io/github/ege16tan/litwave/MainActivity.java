@@ -16,7 +16,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -30,6 +35,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -43,6 +49,7 @@ import java.util.Set;
 public class MainActivity extends Activity {
 
     private static final int PERMISSION_REQUEST = 100;
+    private static final long SEARCH_DEBOUNCE_MS = 120;
     private static final int TAB_TITLES = 0;
     private static final int TAB_ALBUMS = 1;
     private static final int TAB_FOLDERS = 2;
@@ -90,6 +97,7 @@ public class MainActivity extends Activity {
     private TextView sortLabel;
     private View searchBar;
     private EditText searchInput;
+    private ImageView searchClear;
     private LinearLayout listContainer;
     private ScrollView scrollList;
     private LinearLayout emptyState;
@@ -105,6 +113,12 @@ public class MainActivity extends Activity {
     private PlayerController player;
     private PlayerController.Listener playerListener;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable searchRebuild = new Runnable() {
+        @Override
+        public void run() {
+            if (libraryLoaded && !loading) rebuildLists();
+        }
+    };
 
     private final List<Song> allSongs = new ArrayList<>();
     private List<Song> songs = new ArrayList<>();
@@ -153,6 +167,7 @@ public class MainActivity extends Activity {
         sortLabel = findViewById(R.id.sort_label);
         searchBar = findViewById(R.id.search_bar);
         searchInput = findViewById(R.id.search_input);
+        searchClear = findViewById(R.id.btn_search_clear);
         listContainer = findViewById(R.id.list_container);
         scrollList = findViewById(R.id.scroll_list);
         emptyState = findViewById(R.id.empty_state);
@@ -204,9 +219,10 @@ public class MainActivity extends Activity {
             return insets;
         });
 
-        findViewById(R.id.btn_menu).setOnClickListener(v -> showFolderPicker());
+        findViewById(R.id.btn_menu).setOnClickListener(v -> showMainMenu());
         findViewById(R.id.btn_search).setOnClickListener(v -> toggleSearch());
         findViewById(R.id.btn_search_close).setOnClickListener(v -> closeSearch());
+        searchClear.setOnClickListener(v -> clearSearchInput());
         findViewById(R.id.btn_sort).setOnClickListener(v -> showSortDialog());
         favoriteFilter.setOnClickListener(v -> {
             favoritesOnly = !favoritesOnly;
@@ -227,7 +243,11 @@ public class MainActivity extends Activity {
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 if (suppressSearchChange) return;
                 searchQuery = s == null ? "" : s.toString();
-                if (libraryLoaded) rebuildLists();
+                updateSearchClearButton();
+                handler.removeCallbacks(searchRebuild);
+                if (libraryLoaded) {
+                    handler.postDelayed(searchRebuild, SEARCH_DEBOUNCE_MS);
+                }
             }
 
             @Override
@@ -235,6 +255,8 @@ public class MainActivity extends Activity {
             }
         });
         searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            handler.removeCallbacks(searchRebuild);
+            if (libraryLoaded && !loading) rebuildLists();
             hideKeyboard();
             searchInput.clearFocus();
             return true;
@@ -278,6 +300,7 @@ public class MainActivity extends Activity {
         started = false;
         player.removeListener(playerListener);
         handler.removeCallbacks(ticker);
+        handler.removeCallbacks(searchRebuild);
     }
 
     @Override
@@ -309,6 +332,39 @@ public class MainActivity extends Activity {
             return;
         }
         super.onBackPressed();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if ((event.isCtrlPressed() && keyCode == KeyEvent.KEYCODE_F) || keyCode == KeyEvent.KEYCODE_SEARCH) {
+            if (searchBar.getVisibility() != View.VISIBLE) toggleSearch();
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && searchBar.getVisibility() == View.VISIBLE) {
+            closeSearch();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    private void showMainMenu() {
+        final String[] items = {
+                getString(R.string.menu_playlists),
+                getString(R.string.menu_scan_folders),
+                getString(R.string.menu_rescan)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_title)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        startActivity(new Intent(this, PlaylistsActivity.class));
+                    } else if (which == 1) {
+                        showFolderPicker();
+                    } else {
+                        loadLibrary();
+                    }
+                })
+                .show();
     }
 
     private void setupEdgeToEdge() {
@@ -376,9 +432,14 @@ public class MainActivity extends Activity {
     }
 
     private void rebuildLists() {
+        handler.removeCallbacks(searchRebuild);
         songs = MusicLibrary.filterBySelection(this, allSongs);
         visibleSongs = filterSongs(songs);
-        sortSongs(visibleSongs);
+        if (searchQuery.trim().isEmpty()) {
+            sortSongs(visibleSongs);
+        } else {
+            sortByRelevance(visibleSongs, searchQuery);
+        }
         albumRows = buildAlbumRows(visibleSongs);
         List<Song> folderSource = filterSongs(allSongs);
         sortSongs(folderSource);
@@ -388,26 +449,115 @@ public class MainActivity extends Activity {
 
     private List<Song> filterSongs(List<Song> input) {
         List<Song> out = new ArrayList<>();
-        String q = searchQuery.trim().toLowerCase(Locale.ROOT);
+        List<String> tokens = tokenizeQuery(searchQuery);
         Set<String> favs = favoritesOnly ? Favorites.getAll(this) : null;
         for (Song s : input) {
             if (favs != null && !favs.contains(s.path)) continue;
-            if (!q.isEmpty() && !matchesQuery(s, q)) continue;
+            if (!tokens.isEmpty() && !matchesTokens(s, tokens)) continue;
             out.add(s);
         }
         return out;
     }
 
-    private boolean matchesQuery(Song s, String q) {
-        if (contains(s.title, q)) return true;
-        if (contains(s.artist, q)) return true;
-        if (contains(s.album, q)) return true;
-        if (contains(s.albumArtist, q)) return true;
-        return contains(s.folderName, q);
+    private static String normalize(String value) {
+        if (value == null) return "";
+        String lower = value.toLowerCase(Locale.ROOT).replace("ß", "ss");
+        String nfd = Normalizer.normalize(lower, Normalizer.Form.NFD);
+        StringBuilder sb = new StringBuilder(nfd.length());
+        for (int i = 0; i < nfd.length(); i++) {
+            char c = nfd.charAt(i);
+            int type = Character.getType(c);
+            if (type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK) continue;
+            sb.append(c);
+        }
+        return sb.toString();
     }
 
-    private boolean contains(String value, String q) {
-        return value != null && value.toLowerCase(Locale.ROOT).contains(q);
+    private static List<String> tokenizeQuery(String query) {
+        List<String> tokens = new ArrayList<>();
+        if (query == null) return tokens;
+        String normalized = normalize(query).trim();
+        if (normalized.isEmpty()) return tokens;
+        for (String part : normalized.split("\\s+")) {
+            if (!part.isEmpty()) tokens.add(part);
+        }
+        return tokens;
+    }
+
+    private static String fileName(String path) {
+        if (path == null) return "";
+        int slash = path.lastIndexOf('/');
+        String name = slash >= 0 ? path.substring(slash + 1) : path;
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    private static boolean fieldContains(String value, String token) {
+        return value != null && !value.isEmpty() && normalize(value).contains(token);
+    }
+
+    private static boolean matchesToken(Song s, String token) {
+        if (s == null) return false;
+        if (fieldContains(s.title, token)) return true;
+        if (fieldContains(s.artist, token)) return true;
+        if (fieldContains(s.album, token)) return true;
+        if (fieldContains(s.albumArtist, token)) return true;
+        if (fieldContains(s.folderName, token)) return true;
+        if (fieldContains(s.folderPath, token)) return true;
+        if (fieldContains(s.genre, token)) return true;
+        if (fieldContains(s.format, token)) return true;
+        if (s.year > 0 && String.valueOf(s.year).contains(token)) return true;
+        return fieldContains(fileName(s.path), token);
+    }
+
+    private static boolean matchesTokens(Song s, List<String> tokens) {
+        if (tokens == null || tokens.isEmpty()) return true;
+        for (String token : tokens) {
+            if (!matchesToken(s, token)) return false;
+        }
+        return true;
+    }
+
+    private static boolean matchesAll(String normalizedText, List<String> tokens) {
+        for (String token : tokens) {
+            if (!normalizedText.contains(token)) return false;
+        }
+        return true;
+    }
+
+    private static int countTokenHits(String normalizedText, List<String> tokens) {
+        int hits = 0;
+        for (String token : tokens) {
+            if (normalizedText.contains(token)) hits++;
+        }
+        return hits;
+    }
+
+    private static boolean anyWordStartsWith(String normalizedText, List<String> tokens) {
+        for (String word : normalizedText.split("\\s+")) {
+            if (word.isEmpty()) continue;
+            for (String token : tokens) {
+                if (!token.isEmpty() && word.startsWith(token)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Lower is better. 0..7 is the band, times 16 leaves room for a small title-hit bonus. */
+    private int relevanceScore(Song s, String query, List<String> tokens) {
+        if (s == null) return Integer.MAX_VALUE;
+        String title = normalize(s.title);
+        int titleHits = countTokenHits(title, tokens);
+        int base;
+        if (title.equals(query)) base = 0;
+        else if (title.startsWith(query)) base = 1;
+        else if (anyWordStartsWith(title, tokens)) base = 2;
+        else if (titleHits == tokens.size()) base = 3;
+        else if (titleHits > 0) base = 4;
+        else if (matchesAll(normalize(s.artist), tokens)) base = 5;
+        else if (matchesAll(normalize(s.album), tokens) || matchesAll(normalize(s.albumArtist), tokens)) base = 6;
+        else base = 7;
+        return base * 16 - Math.min(titleHits, 15);
     }
 
     private int ci(String a, String b) {
@@ -424,44 +574,109 @@ public class MainActivity extends Activity {
 
     private void sortSongs(List<Song> list) {
         final int mode = sortMode;
+        Collections.sort(list, (a, b) -> compareBySortMode(a, b, mode));
+    }
+
+    private int compareBySortMode(Song a, Song b, int mode) {
+        int r;
+        switch (mode) {
+            case SORT_ARTIST:
+                r = ci(a.artist, b.artist);
+                if (r != 0) return r;
+                r = ci(a.album, b.album);
+                if (r != 0) return r;
+                r = Integer.compare(a.disc, b.disc);
+                if (r != 0) return r;
+                r = trackCompare(a.track, b.track);
+                if (r != 0) return r;
+                return ci(a.title, b.title);
+            case SORT_ALBUM:
+                r = ci(a.album, b.album);
+                if (r != 0) return r;
+                r = ci(a.albumArtist, b.albumArtist);
+                if (r != 0) return r;
+                r = Integer.compare(a.disc, b.disc);
+                if (r != 0) return r;
+                r = trackCompare(a.track, b.track);
+                if (r != 0) return r;
+                return ci(a.title, b.title);
+            case SORT_DURATION:
+                r = Long.compare(a.durationMs, b.durationMs);
+                if (r != 0) return r;
+                return ci(a.title, b.title);
+            case SORT_DATE:
+                r = Long.compare(b.dateAdded, a.dateAdded);
+                if (r != 0) return r;
+                return ci(a.title, b.title);
+            case SORT_NAME:
+            default:
+                r = ci(a.title, b.title);
+                if (r != 0) return r;
+                return ci(a.artist, b.artist);
+        }
+    }
+
+    private void sortByRelevance(List<Song> list, String rawQuery) {
+        final String query = normalize(rawQuery.trim());
+        final List<String> tokens = tokenizeQuery(rawQuery);
+        if (query.isEmpty() || tokens.isEmpty()) {
+            sortSongs(list);
+            return;
+        }
+        final int mode = sortMode;
         Collections.sort(list, (a, b) -> {
-            int r;
-            switch (mode) {
-                case SORT_ARTIST:
-                    r = ci(a.artist, b.artist);
-                    if (r != 0) return r;
-                    r = ci(a.album, b.album);
-                    if (r != 0) return r;
-                    r = Integer.compare(a.disc, b.disc);
-                    if (r != 0) return r;
-                    r = trackCompare(a.track, b.track);
-                    if (r != 0) return r;
-                    return ci(a.title, b.title);
-                case SORT_ALBUM:
-                    r = ci(a.album, b.album);
-                    if (r != 0) return r;
-                    r = ci(a.albumArtist, b.albumArtist);
-                    if (r != 0) return r;
-                    r = Integer.compare(a.disc, b.disc);
-                    if (r != 0) return r;
-                    r = trackCompare(a.track, b.track);
-                    if (r != 0) return r;
-                    return ci(a.title, b.title);
-                case SORT_DURATION:
-                    r = Long.compare(a.durationMs, b.durationMs);
-                    if (r != 0) return r;
-                    return ci(a.title, b.title);
-                case SORT_DATE:
-                    r = Long.compare(b.dateAdded, a.dateAdded);
-                    if (r != 0) return r;
-                    return ci(a.title, b.title);
-                case SORT_NAME:
-                default:
-                    r = ci(a.title, b.title);
-                    if (r != 0) return r;
-                    return ci(a.artist, b.artist);
-            }
+            int r = Integer.compare(relevanceScore(a, query, tokens), relevanceScore(b, query, tokens));
+            if (r != 0) return r;
+            return compareBySortMode(a, b, mode);
         });
+    }
+
+    private CharSequence highlightText(String text, List<String> tokens) {
+        if (text == null || text.isEmpty() || tokens == null || tokens.isEmpty()) {
+            return text == null ? "" : text;
+        }
+        int len = text.length();
+        int[] map = new int[len * 3 + 4];
+        StringBuilder normalized = new StringBuilder(len);
+        for (int i = 0; i < len; i++) {
+            String part = normalize(String.valueOf(text.charAt(i)));
+            for (int k = 0; k < part.length(); k++) {
+                if (normalized.length() >= map.length) return text;
+                map[normalized.length()] = i;
+                normalized.append(part.charAt(k));
+            }
+        }
+        String norm = normalized.toString();
+        boolean[] marked = new boolean[len];
+        for (String token : tokens) {
+            if (token.isEmpty()) continue;
+            int from = 0;
+            while (from < norm.length()) {
+                int pos = norm.indexOf(token, from);
+                if (pos < 0) break;
+                int start = map[pos];
+                int end = Math.min(len, map[pos + token.length() - 1] + 1);
+                for (int k = start; k < end; k++) marked[k] = true;
+                from = pos + token.length();
+            }
+        }
+        SpannableString span = new SpannableString(text);
+        int color = getColor(R.color.accent);
+        boolean any = false;
+        int i = 0;
+        while (i < len) {
+            if (!marked[i]) {
+                i++;
+                continue;
+            }
+            int j = i;
+            while (j < len && marked[j]) j++;
+            span.setSpan(new ForegroundColorSpan(color), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            span.setSpan(new StyleSpan(Typeface.BOLD), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            any = true;
+            i = j;
+        }
+        return any ? span : text;
     }
 
     private void sortAlbumSongs(List<Song> list) {
@@ -639,14 +854,16 @@ public class MainActivity extends Activity {
         LayoutInflater inflater = LayoutInflater.from(this);
         int thumbPx = ArtworkLoader.thumbPx(this);
         int padPx = dp(13);
+        final List<String> highlightTokens = tokenizeQuery(searchQuery);
+        final boolean highlight = !highlightTokens.isEmpty();
         for (final Row item : rows) {
             View row = inflater.inflate(R.layout.item_row, listContainer, false);
             ImageView art = row.findViewById(R.id.row_art);
             TextView title = row.findViewById(R.id.row_title);
             TextView subtitle = row.findViewById(R.id.row_subtitle);
             ImageView fav = row.findViewById(R.id.row_fav);
-            title.setText(item.title);
-            subtitle.setText(item.subtitle);
+            title.setText(highlight ? highlightText(item.title, highlightTokens) : item.title);
+            subtitle.setText(highlight ? highlightText(item.subtitle, highlightTokens) : item.subtitle);
             int fallback = item.artRes;
             if (currentTab == TAB_FOLDERS && item.artRes == R.drawable.bg_tile_gray) {
                 ArtworkLoader.bind(this, item.coverSong, art, thumbPx, R.drawable.bg_tile_gray, padPx);
@@ -691,7 +908,7 @@ public class MainActivity extends Activity {
         String q = searchQuery.trim();
         String current;
         if (!q.isEmpty()) {
-            current = getString(R.string.breadcrumb_search, q);
+            current = getString(R.string.breadcrumb_search_count, q, visibleSongs.size());
             if (single) current = folder + " · " + current;
         } else if (favoritesOnly) {
             current = getString(R.string.breadcrumb_favorites);
@@ -736,17 +953,35 @@ public class MainActivity extends Activity {
     }
 
     private void closeSearch() {
+        handler.removeCallbacks(searchRebuild);
         boolean hadQuery = !searchQuery.isEmpty();
         suppressSearchChange = true;
         searchInput.setText("");
         suppressSearchChange = false;
         searchQuery = "";
+        updateSearchClearButton();
         searchInput.clearFocus();
         searchBar.setVisibility(View.GONE);
         hideKeyboard();
         if (hadQuery && libraryLoaded) {
             rebuildLists();
         }
+    }
+
+    private void clearSearchInput() {
+        handler.removeCallbacks(searchRebuild);
+        suppressSearchChange = true;
+        searchInput.setText("");
+        suppressSearchChange = false;
+        searchQuery = "";
+        updateSearchClearButton();
+        searchInput.requestFocus();
+        if (libraryLoaded && !loading) rebuildLists();
+    }
+
+    private void updateSearchClearButton() {
+        if (searchClear == null) return;
+        searchClear.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void hideKeyboard() {
