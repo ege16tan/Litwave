@@ -3,27 +3,24 @@ package io.github.ege16tan.litwave;
 import java.io.Serializable;
 
 public class Song implements Serializable {
-    private static final long serialVersionUID = 1L;
+    private static final long serialVersionUID = 2L;
 
-    public final long id;
-    public final String title;
-    public final String artist;
-    public final String album;
-    public final String folderName;
-    public final String folderPath;
-    public final String path;
-    public final long durationMs;
-    public final long albumId;
-
-    public Song(long id, String title, String artist, String album, String folderName, String folderPath, String path, long durationMs, long albumId) {
-        this.id = id;
-        this.title = title;
-        this.artist = artist;
-        this.album = album;
-        this.folderName = folderName;
-        this.folderPath = folderPath;
-        this.path = path;
-        this.durationMs = durationMs;
-        this.albumId = albumId;
-    }
+    public long id;
+    public String title = "";
+    public String artist = "";
+    public String album = "";
+    public String albumArtist = "";
+    public String folderName = "";
+    public String folderPath = "";
+    public String path = "";
+    public String genre = "";
+    public String format = "";
+    public long durationMs;
+    public long albumId;
+    public long dateAdded;
+    public long fileSize;
+    public long modified;
+    public int track;
+    public int disc;
+    public int year;
 }
