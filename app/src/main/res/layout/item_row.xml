@@ -14,7 +14,7 @@
         android:orientation="horizontal"
         android:paddingStart="18dp"
         android:paddingTop="9dp"
-        android:paddingEnd="18dp"
+        android:paddingEnd="12dp"
         android:paddingBottom="9dp">
 
         <ImageView
@@ -24,7 +24,7 @@
             android:background="@drawable/bg_tile_gray"
             android:importantForAccessibility="no"
             android:padding="13dp"
-            android:scaleType="centerInside"
+            android:scaleType="centerCrop"
             android:src="@drawable/ic_music_note"
             android:tint="#E0FFFFFF" />
 
@@ -55,6 +55,20 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp" />
         </LinearLayout>
+
+        <ImageView
+            android:id="@+id/row_fav"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/cd_favorite"
+            android:focusable="true"
+            android:padding="8dp"
+            android:src="@drawable/ic_favorite_filled"
+            android:tint="#F0D5B8"
+            android:visibility="gone" />
     </LinearLayout>
 
     <View
