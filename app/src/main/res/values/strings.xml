@@ -9,6 +9,7 @@
     <string name="breadcrumb_current">Musik</string>
     <string name="breadcrumb_back">‹ Alle Ordner</string>
     <string name="breadcrumb_search">Suche: „%1$s“</string>
+    <string name="breadcrumb_search_count">Suche: „%1$s“ · %2$d Treffer</string>
     <string name="breadcrumb_favorites">Favoriten</string>
     <string name="sort_name">Name</string>
     <string name="sort_dialog_title">Sortieren nach</string>
@@ -16,9 +17,10 @@
     <string name="sort_album">Album</string>
     <string name="sort_duration">Dauer</string>
     <string name="sort_date">Datum</string>
-    <string name="search_hint">Titel, Interpret, Album, Ordner</string>
+    <string name="search_hint">Titel, Interpret, Album, Ordner, Genre</string>
     <string name="cd_search">Suche</string>
     <string name="cd_search_close">Suche schließen</string>
+    <string name="cd_search_clear">Eingabe löschen</string>
     <string name="cd_menu">Menü</string>
     <string name="cd_favorite">Favoriten</string>
     <string name="cd_shuffle">Zufallswiedergabe</string>
@@ -63,4 +65,8 @@
     <string name="error_cannot_play">„%1$s“ kann nicht abgespielt werden.</string>
     <string name="error_nothing_playable">Keiner der Titel kann abgespielt werden.</string>
     <string name="nothing_to_play">Keine Titel zum Abspielen.</string>
+    <string name="menu_title">Menü</string>
+    <string name="menu_playlists">Playlisten</string>
+    <string name="menu_scan_folders">Ordner scannen</string>
+    <string name="menu_rescan">Erneut suchen</string>
 </resources>

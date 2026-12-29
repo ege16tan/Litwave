@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="playlists_title">Playlisten</string>
+    <string name="playlists_cd_back">Zurück</string>
+    <string name="playlists_cd_delete">Playlist löschen</string>
+    <string name="playlists_cd_remove_song">Titel entfernen</string>
+    <string name="playlists_count">%1$d Titel</string>
+    <plurals name="playlists_total">
+        <item quantity="one">%1$d Playlist</item>
+        <item quantity="other">%1$d Playlisten</item>
+    </plurals>
+    <string name="playlists_empty">Noch keine Playlisten. Lege deine erste Playlist an.</string>
+    <string name="playlists_detail_empty">Diese Playlist ist noch leer.</string>
+    <string name="playlists_no_matching">Die Titel dieser Playlist wurden auf dem Gerät nicht gefunden.</string>
+    <string name="playlists_loading">Musik wird geladen …</string>
+    <string name="playlists_permission">Litwave braucht Zugriff auf deine Musik.</string>
+    <string name="playlists_permission_denied">Keine Berechtigung. Erlaube den Zugriff in den Einstellungen.</string>
+    <string name="playlists_permission_action">Berechtigung erteilen</string>
+    <string name="playlists_open_settings">Einstellungen öffnen</string>
+    <string name="playlists_no_music">Keine Musik auf dem Gerät gefunden.</string>
+    <string name="playlists_new">Neue Playlist</string>
+    <string name="playlists_new_title">Neue Playlist</string>
+    <string name="playlists_name_hint">Name der Playlist</string>
+    <string name="playlists_name_empty">Bitte gib einen Namen ein.</string>
+    <string name="playlists_name_exists">Eine Playlist mit diesem Namen gibt es schon.</string>
+    <string name="playlists_create_error">Playlist konnte nicht angelegt werden.</string>
+    <string name="playlists_created">Playlist „%1$s“ angelegt.</string>
+    <string name="playlists_delete_title">Playlist löschen</string>
+    <string name="playlists_delete_message">„%1$s“ wirklich löschen?</string>
+    <string name="playlists_delete">Löschen</string>
+    <string name="playlists_deleted">Playlist gelöscht.</string>
+    <string name="playlists_play">Playlist abspielen</string>
+    <string name="playlists_add_songs">Titel hinzufügen</string>
+    <string name="playlists_add_songs_title">Titel hinzufügen</string>
+    <string name="playlists_added">%1$d Titel hinzugefügt.</string>
+    <string name="playlists_removed">%1$d Titel entfernt.</string>
+    <string name="playlists_song_removed">Titel entfernt.</string>
+    <string name="playlists_all_added">Alle Titel sind schon in dieser Playlist.</string>
+    <string name="playlists_nothing_to_play">Keine Titel zum Abspielen.</string>
+</resources>

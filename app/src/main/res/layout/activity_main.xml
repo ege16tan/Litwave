@@ -76,6 +76,18 @@
             android:textSize="15sp" />
 
         <ImageView
+            android:id="@+id/btn_search_clear"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="2dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_search_clear"
+            android:padding="9dp"
+            android:src="@drawable/ic_close"
+            android:tint="@color/text_secondary"
+            android:visibility="gone" />
+
+        <ImageView
             android:id="@+id/btn_search_close"
             android:layout_width="44dp"
             android:layout_height="44dp"
